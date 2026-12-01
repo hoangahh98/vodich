@@ -528,6 +528,31 @@ test('đội bóng: banner có nút Báo cáo tháng cho admin, trang báo cáo 
   assert.doesNotMatch(report, /teams\/report\?month=/, 'không còn nút lùi / tiến tháng — chọn ở ô tháng (chủ app 29/9/2026)');
   assert.doesNotMatch(report, /Theo đội|xem trước|Còn thiếu/, 'không còn bảng theo đội hay thẻ số — chỉ một bảng');
   assert.doesNotMatch(report, /<tr[^>]*>\s*<form/, 'form không được nằm trong <tr>');
+
+  const withRefundHtml = await renderView('teams/report.ejs', {
+    ...commonLocals('/teams/report'),
+    featureSet: new Set(['TOURNAMENTS', 'TEAMS']),
+    month: '2026-12',
+    totals: { teamCount: 1, peopleCount: 1, multiTeamCount: 0, totalDue: 300000, totalPaid: 0, totalMissing: 300000, guestPaid: 0, totalSpent: 0, balance: 0, refundCount: 2, refundTotal: 150000, refundSettledTotal: 50000, refundPendingTotal: 100000, refundPendingCount: 1, debtRemainingTotal: 0 },
+    people: [
+      { key: 'player:5', name: 'An', email: 'an@test', multi: false, teamCount: 1, totalExpected: 300000, totalPaid: 0, totalMissing: 300000, refundDueTotal: 100000, refundPendingTotal: 100000, debtRemainingTotal: 0, teams: [
+        { teamId: '2', teamName: 'Tối T6', expectedAmount: 300000, paidAmount: 0, paymentStatus: 'UNPAID' },
+      ] },
+    ],
+    teams: [
+      { teamId: '2', name: 'Tối T6', fundPreview: false, memberCount: 1, fixedCount: 1, monthlyFee: 300000, totalDue: 300000, totalPaid: 0, totalMissing: 300000, guestPaid: 0, totalSpent: 0, balance: 0, refundCount: 0, refundTotal: 0, refundSettledTotal: 0, refundPendingTotal: 0 },
+    ],
+    refunds: [
+      { teamId: '1', teamName: 'Chiều CN', memberId: '10', playerId: '5', name: 'An', email: 'an@test', previousMonth: '2026-11', surplusShare: 100000, unusedCarry: 0, personalDelta: 0, debtCovered: 0, refundDue: 100000, debtRemaining: 0, settled: false, settledAmount: 0, mismatch: false, activeExpectedTotal: 300000 },
+      { teamId: '1', teamName: 'Chiều CN', memberId: '11', playerId: '9', name: 'Cường', email: 'c@test', previousMonth: '2026-11', surplusShare: 50000, unusedCarry: 0, personalDelta: 0, debtCovered: 0, refundDue: 50000, debtRemaining: 0, settled: true, settledAmount: 50000, mismatch: false, activeExpectedTotal: 0 },
+    ],
+  });
+  assert.match(withRefundHtml, /id="teamReportRefundTable"/);
+  assert.match(withRefundHtml, /Người rời đội · Hoàn tiền thừa/);
+  assert.match(withRefundHtml, /Rời đội khác: hoàn 100000đ/);
+  assert.match(withRefundHtml, /action="\/teams\/1\/surplus-refunds"/);
+  assert.match(withRefundHtml, /name="returnTo" value="report"/);
+  assert.doesNotMatch(withRefundHtml, /<tr[^>]*>\s*<form/);
 });
 
 test('score rules clamp and finish status are reusable outside scoreboard UI', () => {

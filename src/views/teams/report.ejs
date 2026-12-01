@@ -1,12 +1,13 @@
 <%- include('../partials/head', { title: 'Báo cáo đội bóng' }) %>
 <%- include('../partials/topbar') %>
+<% const reportRefunds = typeof refunds !== 'undefined' ? refunds : []; %>
 <main class="app-shell">
   <section class="feature-hero p mb">
     <div class="flex between center gap">
       <div>
         <div class="hero-eyebrow">Đội bóng</div>
         <h1>Báo cáo tháng <%= month %></h1>
-        <div class="muted strong-muted"><%= totals.teamCount %> đội · <%= totals.peopleCount %> người · cần đóng <%= formatMoney(totals.totalDue) %>đ</div>
+        <div class="muted strong-muted"><%= totals.teamCount %> đội · <%= totals.peopleCount %> người · cần đóng <%= formatMoney(totals.totalDue) %>đ<% if (reportRefunds.length) { %> · <%= reportRefunds.length %> người rời đội<% if ((totals.refundTotal || 0) > 0) { %> (hoàn <%= formatMoney(totals.refundTotal) %>đ<% if ((totals.refundPendingTotal || 0) > 0) { %>, chờ trả <%= formatMoney(totals.refundPendingTotal) %>đ<% } %>)<% } %><% } %></div>
         <div class="hero-action-buttons">
           <form method="get" action="/teams/report" class="inline-form"><input type="month" name="month" value="<%= month %>" data-autosubmit aria-label="Chọn tháng"></form>
           <button type="button" class="btn btn-sm btn-success" id="teamReportSave" data-loading-text="Đang vẽ..."><%- include('../partials/icon', { name: 'save' }) %> Lưu ảnh</button>
@@ -17,10 +18,9 @@
     </div>
   </section>
 
-  <%# Một bảng duy nhất (chủ app 28/9/2026): tên · mỗi đội một cột ghi mức phí phải đóng ở đội đó (cộng
-      ngang ra cột cuối) · tổng tiền cần đóng. CHỈ thành viên cố định — vãng lai không ghi vào đây.
-      Mỗi ô kèm huy hiệu ✓ xanh (đã đóng) / ✗ đỏ (chưa đóng) lấy từ dòng phí của đội; cột tổng đỏ khi còn
-      bất kỳ đội nào chưa đóng (chủ app 29/9/2026). data-* để public/js/team-report.js vẽ lại thành ảnh. %>
+  <%# Một bảng chính gộp người nhiều đội (chủ app 28/9/2026); khi có người rời đội có tiền thừa / nợ
+      cũ từ tháng trước thì hiện thêm khối "Người rời đội · Hoàn tiền thừa" ngay dưới.
+      Mỗi ô kèm huy hiệu ✓ xanh / ✗ đỏ; data-* để public/js/team-report.js vẽ lại thành ảnh. %>
   <section class="card-lite mb">
     <div class="table-wrap member-table"><table class="member-list" id="teamReportTable" data-title="Báo cáo tháng <%= month %>"><thead><tr>
       <th>Tên</th>
@@ -29,7 +29,7 @@
     </tr></thead><tbody>
       <% people.forEach((person) => { const allPaid = person.teams.every((item) => item.paymentStatus === 'PAID'); %>
         <tr>
-          <td><strong><%= person.name %></strong></td>
+          <td data-amount="<%= person.name %>"><strong><%= person.name %></strong><% if (person.refundDueTotal > 0 || person.debtRemainingTotal > 0) { %><br><small class="muted"><% if (person.refundDueTotal > 0) { %>Rời đội khác: hoàn <%= formatMoney(person.refundDueTotal) %>đ<% } %><% if (person.debtRemainingTotal > 0) { %><%= person.refundDueTotal > 0 ? ' · ' : '' %>Nợ đội đã rời: <%= formatMoney(person.debtRemainingTotal) %>đ<% } %></small><% } %></td>
           <% teams.forEach((team) => { const entry = person.teams.find((item) => item.teamId === team.teamId); %>
             <% if (entry) { const paid = entry.paymentStatus === 'PAID'; %>
               <td class="text-center nowrap" data-amount="<%= formatMoney(entry.expectedAmount) %>đ" data-paid="<%= paid ? '1' : '0' %>"<% if (entry.carryCredit) { %> title="Phí <%= formatMoney(entry.baseExpectedAmount || (entry.expectedAmount + entry.carryCredit)) %>đ − dư tháng trước <%= formatMoney(entry.carryCredit) %>đ"<% } %>><%= formatMoney(entry.expectedAmount) %>đ <span class="badge <%= paid ? 'bg-success' : 'bg-danger' %>" title="<%= paid ? 'Đã đóng' : 'Chưa đóng' %>"><%- include('../partials/icon', { name: paid ? 'check' : 'x' }) %></span><% if (entry.carryCredit) { %><br><small class="muted">(đã trừ dư <%= formatMoney(entry.carryCredit) %>đ)</small><% } %></td>
@@ -45,6 +45,72 @@
       <tr><td data-amount="Tổng"><strong>Tổng</strong></td><% teams.forEach((team) => { %><td class="text-center" data-amount="<%= formatMoney(team.totalDue) %>đ"><strong><%= formatMoney(team.totalDue) %></strong><span class="muted">đ</span></td><% }) %><td class="text-right paid-cell" data-amount="<%= formatMoney(totals.totalDue) %>đ"><strong><%= formatMoney(totals.totalDue) %></strong><span class="muted">đ</span></td></tr>
     </tfoot></table></div>
   </section>
+
+  <% if (reportRefunds.length) { %>
+    <section class="card-lite mb" id="surplus-refunds">
+      <div class="card-hdr warn">
+        <span><%- include('../partials/icon', { name: 'wallet' }) %> Người rời đội · Hoàn tiền thừa</span>
+        <span class="badge badge-dark"><%= reportRefunds.length %> người · Hoàn <%= formatMoney(totals.refundTotal || 0) %>đ<% if ((totals.refundPendingTotal || 0) > 0) { %> · Chờ trả <%= formatMoney(totals.refundPendingTotal) %>đ<% } %></span>
+      </div>
+      <div class="table-wrap member-table"><table class="member-list" id="teamReportRefundTable"><thead><tr>
+        <th>Tên</th>
+        <th>Đội rời</th>
+        <th class="text-right">Hoàn trả / Nợ</th>
+        <th class="text-center">Trạng thái</th>
+        <th class="text-right" data-no-export="1">Thao tác</th>
+      </tr></thead><tbody>
+        <% reportRefunds.forEach((item) => { %>
+          <tr class="<%= item.settled && !item.mismatch ? 'sufficient-row' : (item.refundDue > 0 ? 'insufficient-row' : '') %>">
+            <td data-amount="<%= item.name %>">
+              <strong><%= item.name %></strong>
+              <div class="muted small">
+                Chia thừa <%= item.previousMonth %>: <%= formatMoney(item.surplusShare) %>đ<% if (item.unusedCarry > 0) { %> + bảo lưu <%= formatMoney(item.unusedCarry) %>đ<% } %><% if (item.personalDelta > 0) { %> + đóng dư <%= formatMoney(item.personalDelta) %>đ<% } %><% if (item.debtCovered > 0 && item.debtRemaining === 0) { %> − trừ thiếu <%= item.previousMonth %> <%= formatMoney(item.debtCovered) %>đ<% } %><% if (item.debtRemaining > 0) { %> · đã bù nợ <%= item.previousMonth %>, vẫn nợ <%= formatMoney(item.debtRemaining) %>đ<% } %><% if (item.activeExpectedTotal > 0) { %> · Đang đóng ở đội khác: <%= formatMoney(item.activeExpectedTotal) %>đ<% } %>
+              </div>
+            </td>
+            <td data-amount="<%= item.teamName %>"><a href="/teams/<%= item.teamId %>/income?month=<%= month %>#surplus-refunds"><%= item.teamName %></a></td>
+            <td class="text-right paid-cell nowrap" data-amount="<%= item.refundDue > 0 ? formatMoney(item.refundDue) + 'đ' : '-' + formatMoney(item.debtRemaining) + 'đ' %>">
+              <% if (item.refundDue > 0) { %><strong><%= formatMoney(item.refundDue) %></strong><span class="muted">đ</span><% } else { %><strong class="text-danger">-<%= formatMoney(item.debtRemaining) %></strong><span class="muted">đ</span><% } %>
+            </td>
+            <td class="text-center nowrap" data-amount="<%= item.mismatch ? 'Lệch số' : item.settled ? 'Đã trả' : item.refundDue > 0 ? 'Chờ trả' : 'Còn nợ' %>" data-paid="<%= item.refundDue > 0 ? (item.settled && !item.mismatch ? '1' : '0') : '' %>">
+              <% if (item.mismatch) { %><span class="badge badge-danger">Lệch số (đã trả <%= formatMoney(item.settledAmount) %>đ)</span>
+              <% } else if (item.settled) { %><span class="badge bg-success">Đã trả</span>
+              <% } else if (item.refundDue > 0) { %><span class="badge badge-warn">Chờ trả</span>
+              <% } else { %><span class="badge badge-danger">Còn nợ</span><% } %>
+            </td>
+            <td class="text-right row-action nowrap" data-no-export="1">
+              <% if (item.refundDue > 0 && (!item.settled || item.mismatch)) { %>
+                <form method="post" action="/teams/<%= item.teamId %>/surplus-refunds" class="inline-form">
+                  <input type="hidden" name="month" value="<%= month %>">
+                  <input type="hidden" name="memberId" value="<%= item.memberId %>">
+                  <input type="hidden" name="action" value="settle">
+                  <input type="hidden" name="returnTo" value="report">
+                  <button class="btn btn-sm btn-success" data-loading-text="..."><%- include('../partials/icon', { name: 'check' }) %> <%= item.mismatch ? 'Cập nhật' : 'Đã trả' %></button>
+                </form>
+              <% } %>
+              <% if (item.settled) { %>
+                <form method="post" action="/teams/<%= item.teamId %>/surplus-refunds" class="inline-form">
+                  <input type="hidden" name="month" value="<%= month %>">
+                  <input type="hidden" name="memberId" value="<%= item.memberId %>">
+                  <input type="hidden" name="action" value="unsettle">
+                  <input type="hidden" name="returnTo" value="report">
+                  <button class="btn btn-sm" data-loading-text="...">Hoàn tác</button>
+                </form>
+              <% } %>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody><tfoot>
+        <tr>
+          <td data-amount="Tổng hoàn trả"><strong>Tổng</strong></td>
+          <td data-amount="<%= reportRefunds.length %> người rời đội"><span class="muted"><%= reportRefunds.length %> người rời đội</span></td>
+          <% const footerRefundAmt = (totals.refundTotal || 0) > 0 ? formatMoney(totals.refundTotal) + 'đ' : ((totals.debtRemainingTotal || 0) > 0 ? '-' + formatMoney(totals.debtRemainingTotal) + 'đ' : '0đ'); %>
+          <td class="text-right paid-cell" data-amount="<%= footerRefundAmt %>"><% if ((totals.refundTotal || 0) > 0) { %><strong><%= formatMoney(totals.refundTotal) %></strong><span class="muted">đ</span><% } else if ((totals.debtRemainingTotal || 0) > 0) { %><strong class="text-danger">-<%= formatMoney(totals.debtRemainingTotal) %></strong><span class="muted">đ</span><% } else { %><strong>0</strong><span class="muted">đ</span><% } %></td>
+          <% const footerRefundStatus = (totals.refundPendingTotal || 0) > 0 ? 'Chờ trả ' + formatMoney(totals.refundPendingTotal) + 'đ' : ((totals.refundTotal || 0) > 0 ? 'Đã trả đủ' : ((totals.debtRemainingTotal || 0) > 0 ? 'Nợ cũ ' + formatMoney(totals.debtRemainingTotal) + 'đ' : '')); %>
+          <td class="text-center" data-amount="<%= footerRefundStatus %>" colspan="2"><% if (footerRefundStatus) { %><span class="muted"><%= footerRefundStatus %></span><% } %></td>
+        </tr>
+      </tfoot></table></div>
+    </section>
+  <% } %>
 </main>
 <%- include('../partials/bottom-menu') %>
 <script src="/js/team-report.js"></script>

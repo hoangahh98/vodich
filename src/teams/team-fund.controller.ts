@@ -4,6 +4,7 @@ import { notFound, parseBigId } from '../common/controller-utils';
 import { AdminOnly, FeatureAccess } from '../common/feature.decorator';
 import { MatchGateway } from '../tournaments/match.gateway';
 import { currentMonth } from './team.controller';
+import { normalizeReportMonth } from './team-report.service';
 import { TeamService } from './team.service';
 
 @Controller()
@@ -48,14 +49,15 @@ export class TeamFundController {
     const teamId = parseBigId(id);
     if (!teamId) return notFound(res);
     if (!(await this.teams.canManage(req.session.user!, teamId))) return forbidden(res);
-    const month = body.month || currentMonth();
+    const month = normalizeReportMonth(body.month);
     try {
       req.session.flash = await this.teams.settleSurplusRefund(teamId, month, body);
     } catch (error) {
       req.session.flash = error instanceof Error ? error.message : 'Không cập nhật được trạng thái hoàn tiền';
     }
     this.matchGateway.emitTeamUpdated(id, 'payments');
-    return res.redirect(`/teams/${id}/income?month=${month}#surplus-refunds`);
+    const redirectPath = body.returnTo === 'report' ? `/teams/report?month=${month}#surplus-refunds` : `/teams/${id}/income?month=${month}#surplus-refunds`;
+    return res.redirect(redirectPath);
   }
 
   @Post('/teams/:id/guest-receipts')

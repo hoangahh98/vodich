@@ -76,3 +76,42 @@ test('tháng rác thì về tháng hiện tại; service lấy đội theo đún
   assert.deepEqual(asked, ['9'], 'phạm vi đội lấy từ list(user), không tự truy vấn riêng');
   assert.equal(report.totals.teamCount, 2);
 });
+
+test('báo cáo tháng gộp người rời đội cần hoàn tiền thừa / nợ cũ từ các đội và liên kết người đang chơi đội khác', () => {
+  const withRefunds = [
+    {
+      team: { id: 1n, name: 'Chiều chủ nhật' },
+      members: [member(6, 'Bình', 'FIXED', 250000, 0)],
+      finance: finance({ memberCount: 1, fixedCount: 1, monthlyFee: 250000, totalDue: 250000, totalMissing: 250000, refundTotal: 100000, refundSettledTotal: 0, refundPendingTotal: 100000 }),
+      fundPreview: false,
+      refunds: [
+        { memberId: 10n, playerId: 5n, displayName: 'An', email: 'an@test', previousMonth: '2026-11', surplusShare: 100000, unusedCarry: 0, personalDelta: 0, debtCovered: 0, refundDue: 100000, debtRemaining: 0, settled: false, settledAmount: 0, mismatch: false },
+        { memberId: 11n, playerId: 8n, displayName: 'Dũng', email: 'dung@test', previousMonth: '2026-11', surplusShare: 50000, unusedCarry: 0, personalDelta: -100000, debtCovered: 50000, refundDue: 0, debtRemaining: 50000, settled: false, settledAmount: 0, mismatch: false },
+      ],
+    },
+    {
+      team: { id: 2n, name: 'Tối thứ 6' },
+      members: [member(5, 'An', 'FIXED', 300000, 0)],
+      finance: finance({ memberCount: 1, fixedCount: 1, monthlyFee: 300000, totalDue: 300000, totalMissing: 300000, refundTotal: 80000, refundSettledTotal: 80000, refundPendingTotal: 0 }),
+      fundPreview: false,
+      refunds: [
+        { memberId: 20n, playerId: 9n, displayName: 'Cường', email: 'cuong@test', previousMonth: '2026-11', surplusShare: 80000, unusedCarry: 0, personalDelta: 0, debtCovered: 0, refundDue: 80000, debtRemaining: 0, settled: true, settledAmount: 80000, mismatch: false },
+      ],
+    },
+  ];
+  const report = aggregateTeamReports('2026-12', withRefunds);
+  assert.deepEqual(report.refunds.map((r) => [r.name, r.teamName, r.refundDue, r.debtRemaining, r.settled, r.activeExpectedTotal]), [
+    ['An', 'Chiều chủ nhật', 100000, 0, false, 300000],
+    ['Cường', 'Tối thứ 6', 80000, 0, true, 0],
+    ['Dũng', 'Chiều chủ nhật', 0, 50000, false, 0],
+  ]);
+  const anActive = report.people.find((p) => p.name === 'An');
+  assert.equal(anActive.refundDueTotal, 100000);
+  assert.equal(anActive.refundPendingTotal, 100000);
+  assert.equal(report.totals.refundCount, 3);
+  assert.equal(report.totals.refundTotal, 180000);
+  assert.equal(report.totals.refundSettledTotal, 80000);
+  assert.equal(report.totals.refundPendingTotal, 100000);
+  assert.equal(report.totals.refundPendingCount, 1);
+  assert.equal(report.totals.debtRemainingTotal, 50000);
+});
