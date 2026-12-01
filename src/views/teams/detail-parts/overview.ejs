@@ -2,7 +2,7 @@
   <%# Các ô bấm được dùng details/summary, không cần JS. %>
   <% const unpaidMembers = members.filter((member) => member.expectedAmount > member.paidAmount); %>
   <% if (typeof fundPreview !== 'undefined' && fundPreview) { %>
-    <section class="alert-lite warn mb"><span>Tháng <%= selectedMonth %> chưa chốt quỹ — số dưới đây là tạm tính: tiền sân lấy theo tháng trước, mức phí gợi ý chia đều cho <%= finance.fixedCount %> người cố định.<% if (currentUser.role === 'ADMIN') { %> Vào <a href="/teams/<%= team.id %>/settings?month=<%= selectedMonth %>">Cài đặt</a> hoặc <a href="/teams/<%= team.id %>/income?month=<%= selectedMonth %>">Khoản thu</a> để chốt.<% } %></span></section>
+    <section class="alert-lite warn mb"><span>Tháng <%= selectedMonth %> chưa chốt quỹ — <% if (finance.carryMode === 'PER_MEMBER') { %>tiền sân chưa tính vào Tổng đã chi; mức phí gợi ý chia đều cho <%= finance.fixedCount %> người cố định từ tiền sân tháng trước (<%= formatMoney(finance.courtCost) %>đ).<% } else { %>số dưới đây là tạm tính: tiền sân lấy theo tháng trước, mức phí tự chia đều cho <%= finance.fixedCount %> người cố định.<% } %><% if (currentUser.role === 'ADMIN') { %> Vào <a href="/teams/<%= team.id %>/settings?month=<%= selectedMonth %>">Cài đặt</a> hoặc <a href="/teams/<%= team.id %>/income?month=<%= selectedMonth %>">Khoản thu</a> để chốt.<% } %></span></section>
   <% } %>
   <%# Ô đầu CHỈ hiện số tiền còn lại tháng trước (chủ app 4/10/2026); khi PER_MEMBER tách rõ
       phần trừ cho người đánh tiếp, phần người nghỉ (nếu có) và phần giữ đội. %>
@@ -12,10 +12,10 @@
     <div class="metric-card <%= finance.balance < 0 ? 'red' : 'gold' %>">
       <span>Quỹ còn lại</span>
       <strong><%= formatMoney(finance.balance) %>đ</strong>
-      <% if (finance.carryMode === 'PER_MEMBER') { %>
+      <% if (finance.carryMode === 'PER_MEMBER' && finance.fundPreview) { %>
         <small>= Dư đầu tháng <%= formatMoney(finance.previousBalance) %>đ + Đã thu <%= formatMoney(finance.totalPaid) %>đ<% if (finance.refundSettledTotal > 0) { %> − Đã hoàn <%= formatMoney(finance.refundSettledTotal) %>đ<% } %> − Đã chi <%= formatMoney(finance.totalSpent) %>đ</small>
       <% } else { %>
-        <small>= Dư đầu tháng <%= formatMoney(finance.previousBalance) %>đ + cả đội phải đóng <%= formatMoney(finance.totalDue) %>đ<% if (finance.guestPaid) { %> + vãng lai <%= formatMoney(finance.guestPaid) %>đ<% } %> − Tổng đã chi <%= formatMoney(finance.totalSpent) %>đ</small>
+        <small>= Dư đầu tháng <%= formatMoney(finance.previousBalance) %>đ + cả đội phải đóng <%= formatMoney(finance.totalDue) %>đ<% if (finance.carryMode === 'PER_MEMBER' && finance.overpaidTotal > 0) { %> + đóng dư <%= formatMoney(finance.overpaidTotal) %>đ<% } %><% if (finance.guestPaid) { %> + vãng lai <%= formatMoney(finance.guestPaid) %>đ<% } %><% if (finance.carryMode === 'PER_MEMBER' && finance.refundTotal > 0) { %> − Hoàn người nghỉ <%= formatMoney(finance.refundTotal) %>đ<% } %> − Tổng đã chi <%= formatMoney(finance.totalSpent) %>đ</small>
       <% } %>
     </div>
   </section>

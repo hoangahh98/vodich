@@ -50,6 +50,7 @@ export type TeamFinanceSummary = {
   carryAppliedTotal: number;
   unusedCarryTotal: number;
   totalPaid: number;
+  overpaidTotal: number;
   fixedPaid: number;
   totalFund: number;
   totalExpense: number;
@@ -212,18 +213,22 @@ export class TeamMonthReportBuilder {
     const totalSpent = effectiveCourtCost + totalExpense;
     const projectedSpent = courtCost + totalExpense;
     const projectedBalance = totalFund - refundTotal - projectedSpent;
-    // Ở PER_MEMBER: `Quỹ còn lại` = tiền mặt THẬT đang giữ (= dư đầu tháng + đã thu thật - đã hoàn - đã chi).
-    // Nhờ đó tháng mới chưa thu/chưa chi gì giữ nguyên đúng số dư đầu tháng.
+    const overpaidTotal = rows
+      .filter((member) => member.memberType === 'FIXED')
+      .reduce((sum, member) => sum + Math.max(0, member.paidAmount - member.expectedAmount), 0);
+    // Tháng đã chốt (hoặc SHARED): `Quỹ còn lại` mặc định coi như cả đội đã đóng đủ tiền phải đóng
+    // (= dư đầu tháng + cả đội phải đóng + đóng dư nếu có + vãng lai − hoàn người nghỉ − tổng đã chi).
+    // Riêng tháng mới CHƯA CHỐT ở PER_MEMBER giữ theo tiền thực đã thu/đã hoàn/đã chi để chưa chi
+    // sân thì vẫn giữ nguyên số dư đầu tháng.
     const balance =
       carryMode === 'PER_MEMBER'
-        ? previousBalance + totalPaid - refundSettledTotal - totalSpent
+        ? fundPreview
+          ? previousBalance + totalPaid - refundSettledTotal - totalSpent
+          : previousBalance + totalDue + overpaidTotal + guestPaid - refundTotal - totalSpent
         : totalFund - totalSpent;
-    const paidDeltaTotal = rows
-      .filter((member) => member.memberType === 'FIXED')
-      .reduce((sum, member) => sum + member.difference, 0);
     const operatingBalance =
       carryMode === 'PER_MEMBER'
-        ? balance - refundPendingTotal - unusedCarryTotal - paidDeltaTotal
+        ? (fundPreview ? projectedBalance : balance - overpaidTotal) - unusedCarryTotal
         : balance - unusedCarryTotal;
     const suggestedPreviousMonthBalance =
       carryMode === 'PER_MEMBER' && settlement ? settlement.previousMonthCommonRemainder : previousMonthBalance;
@@ -254,6 +259,7 @@ export class TeamMonthReportBuilder {
       carryAppliedTotal,
       unusedCarryTotal,
       totalPaid,
+      overpaidTotal,
       fixedPaid: totalPaid - guestPaid,
       totalFund,
       totalExpense,

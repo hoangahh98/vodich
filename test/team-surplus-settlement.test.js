@@ -477,13 +477,14 @@ test('render các tab Đội bóng (overview, income, settings, members, email-m
       carryAppliedTotal: 100000,
       unusedCarryTotal: 0,
       totalPaid: 0,
+      overpaidTotal: 0,
       fixedPaid: 0,
       totalFund: 608000,
       totalExpense: 0,
       totalSpent: 5000000,
       totalDue: 400000,
       totalMissing: 400000,
-      balance: -4792000,
+      balance: -4492000,
       projectedBalance: -4492000,
       operatingBalance: -4492000,
       memberCount: 1,
@@ -510,7 +511,7 @@ test('render các tab Đội bóng (overview, income, settings, members, email-m
   assert.match(overviewHtml, /Trừ 1 người đánh tiếp: 100,000đ/);
   assert.match(overviewHtml, /Hoàn người nghỉ: 100,000đ/);
   assert.match(overviewHtml, /Quỹ giữ đội: 8,000đ/);
-  assert.match(overviewHtml, /= Dư đầu tháng 208,000đ \+ Đã thu 0đ − Đã chi 5,000,000đ/);
+  assert.match(overviewHtml, /= Dư đầu tháng 208,000đ \+ cả đội phải đóng 400,000đ − Hoàn người nghỉ 100,000đ − Tổng đã chi 5,000,000đ/);
   assert.doesNotMatch(overviewHtml, /Dự kiến cuối tháng/);
 
   const settingsHtml = await renderView('teams/detail.ejs', { ...detailLocals, section: 'settings' });
@@ -615,4 +616,90 @@ test('TeamDetailService.resolveCarryPlanForMonth tự tính xuyên chuỗi 3 th�
   assert.equal(plan.refunds.length, 1);
   assert.equal(plan.refunds[0].displayName, 'Bình');
   assert.equal(plan.refunds[0].refundDue, 100000, 'Bình nghỉ nhận 50k chia dư + 50k đóng lố T11 = 100k');
+});
+
+test('tháng đã chốt mặc định coi như đã thu đủ tiền: T12 sân 4tr + khác 1.4tr + dư 4k, chưa thu đồng nào -> Quỹ còn lại = 1,404,000đ', async () => {
+  const members = Array.from({ length: 6 }, (_, i) => ({
+    id: BigInt(i + 1),
+    teamId: 1n,
+    playerId: BigInt(i + 101),
+    memberType: 'FIXED',
+    active: true,
+    notes: null,
+    createdAt: new Date(),
+    player: { id: BigInt(i + 101), displayName: `VĐV ${i + 1}`, email: `v${i + 1}@test` },
+    payments: [{ paidAmount: 0, carryAmount: 0, paymentStatus: 'UNPAID' }],
+  }));
+  const monthlyFee = suggestMonthlyFeeForMode('PER_MEMBER', 4000000, 1400000, 4000, 6);
+  assert.equal(monthlyFee, 900000);
+
+  const report = new TeamMonthReportBuilder().build({
+    members,
+    players: [],
+    fundPreview: false,
+    fund: {
+      monthlyFee,
+      courtCost: 4000000,
+      otherCost: 1400000,
+      previousBalance: 4000,
+      carryMode: 'PER_MEMBER',
+    },
+    expenses: [],
+    previousMonthBalance: 4000,
+  });
+
+  assert.equal(report.finance.previousBalance, 4000);
+  assert.equal(report.finance.totalDue, 5400000);
+  assert.equal(report.finance.totalPaid, 0);
+  assert.equal(report.finance.totalSpent, 4000000);
+  assert.equal(report.finance.balance, 1404000, '4k dư + 5.4tr phải đóng − 4tr sân = 1,404,000đ dù chưa thu ai');
+
+  const common = {
+    currentUser: { id: '1', role: 'ADMIN', displayName: 'Admin', email: 'admin@test' },
+    featureSet: new Set(['TOURNAMENTS', 'TEAMS', 'PERMISSIONS']),
+    isRoot: true,
+    path: '/teams/1/overview',
+    formatMoney: (value) => Math.round(Number(value) || 0).toLocaleString('en-US'),
+  };
+  const overviewHtml = await renderView('teams/detail.ejs', {
+    ...common,
+    section: 'overview',
+    team: { id: 1n, name: 'TEST', description: '', ownerAdmin: null, permissions: [], groups: [] },
+    groups: [],
+    allPlayers: [],
+    players: [],
+    expenses: [],
+    guestReceipts: [],
+    admins: [],
+    selectedMonth: '2026-12',
+    fundPreview: false,
+    fund: { feeMode: 'AUTO', carryMode: 'PER_MEMBER', monthlyFee, courtCost: 4000000, otherCost: 1400000, previousBalance: 4000, notes: '' },
+    teamLink: 'https://app.test/teams/1/members',
+    emailList: '',
+    members: report.members,
+    refunds: report.refunds,
+    finance: report.finance,
+  });
+  assert.match(overviewHtml, /<strong>1,404,000đ<\/strong>/);
+  assert.match(overviewHtml, /= Dư đầu tháng 4,000đ \+ cả đội phải đóng 5,400,000đ − Tổng đã chi 4,000,000đ/);
+
+  // Nếu có 1 người đóng dư +100k (1,000,000đ thay vì 900,000đ), 5 người còn lại chưa đóng:
+  members[0].payments = [{ paidAmount: 1000000, carryAmount: 0, paymentStatus: 'PAID' }];
+  const overpaidReport = new TeamMonthReportBuilder().build({
+    members,
+    players: [],
+    fundPreview: false,
+    fund: {
+      monthlyFee,
+      courtCost: 4000000,
+      otherCost: 1400000,
+      previousBalance: 4000,
+      carryMode: 'PER_MEMBER',
+    },
+    expenses: [],
+    previousMonthBalance: 4000,
+  });
+  assert.equal(overpaidReport.finance.overpaidTotal, 100000);
+  assert.equal(overpaidReport.finance.balance, 1504000);
+  assert.equal(overpaidReport.finance.operatingBalance, 1404000);
 });
