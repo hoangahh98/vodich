@@ -14,9 +14,6 @@
       <strong><%= formatMoney(finance.balance) %>đ</strong>
       <% if (finance.carryMode === 'PER_MEMBER') { %>
         <small>= Dư đầu tháng <%= formatMoney(finance.previousBalance) %>đ + Đã thu <%= formatMoney(finance.totalPaid) %>đ<% if (finance.refundSettledTotal > 0) { %> − Đã hoàn <%= formatMoney(finance.refundSettledTotal) %>đ<% } %> − Đã chi <%= formatMoney(finance.totalSpent) %>đ</small>
-        <% if (finance.projectedBalance !== finance.balance) { %>
-          <small class="muted">Dự kiến cuối tháng (thu đủ<% if (finance.fundPreview && finance.courtCost > 0) { %> &amp; sân <%= formatMoney(finance.courtCost) %>đ<% } %><% if (finance.refundPendingTotal > 0) { %> &amp; hoàn hết người nghỉ<% } %>): <strong><%= formatMoney(finance.projectedBalance) %>đ</strong></small>
-        <% } %>
       <% } else { %>
         <small>= Dư đầu tháng <%= formatMoney(finance.previousBalance) %>đ + cả đội phải đóng <%= formatMoney(finance.totalDue) %>đ<% if (finance.guestPaid) { %> + vãng lai <%= formatMoney(finance.guestPaid) %>đ<% } %> − Tổng đã chi <%= formatMoney(finance.totalSpent) %>đ</small>
       <% } %>

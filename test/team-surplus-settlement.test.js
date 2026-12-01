@@ -511,7 +511,7 @@ test('render các tab Đội bóng (overview, income, settings, members, email-m
   assert.match(overviewHtml, /Hoàn người nghỉ: 100,000đ/);
   assert.match(overviewHtml, /Quỹ giữ đội: 8,000đ/);
   assert.match(overviewHtml, /= Dư đầu tháng 208,000đ \+ Đã thu 0đ − Đã chi 5,000,000đ/);
-  assert.match(overviewHtml, /Dự kiến cuối tháng/);
+  assert.doesNotMatch(overviewHtml, /Dự kiến cuối tháng/);
 
   const settingsHtml = await renderView('teams/detail.ejs', { ...detailLocals, section: 'settings' });
   assert.match(settingsHtml, /name="courtCost"/);

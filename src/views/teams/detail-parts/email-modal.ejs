@@ -40,8 +40,7 @@ Mọi cập nhật mọi người có thể theo dõi tại đây nhé.</textare
 Tháng: <%= selectedMonth %>
 
 Tổng dư đầu tháng: <%= formatMoney(finance.previousBalance) %>đ
-Còn lại hiện tại: <%= formatMoney(finance.balance) %>đ (= Dư đầu tháng <%= formatMoney(finance.previousBalance) %>đ + Đã thu <%= formatMoney(finance.totalPaid) %>đ<% if (finance.refundSettledTotal > 0) { %> − Đã hoàn người nghỉ <%= formatMoney(finance.refundSettledTotal) %>đ<% } %> − Đã chi <%= formatMoney(finance.totalSpent) %>đ)<% if (finance.projectedBalance !== finance.balance) { %>
-Dự kiến cuối tháng (khi thu đủ): <%= formatMoney(finance.projectedBalance) %>đ<% } %><% if (finance.carryMode === 'PER_MEMBER' && (finance.carryAppliedTotal > 0 || (typeof refunds !== 'undefined' && refunds.length))) { %>
+Còn lại hiện tại: <%= formatMoney(finance.balance) %>đ (= Dư đầu tháng <%= formatMoney(finance.previousBalance) %>đ + Đã thu <%= formatMoney(finance.totalPaid) %>đ<% if (finance.refundSettledTotal > 0) { %> − Đã hoàn người nghỉ <%= formatMoney(finance.refundSettledTotal) %>đ<% } %> − Đã chi <%= formatMoney(finance.totalSpent) %>đ)<% if (finance.carryMode === 'PER_MEMBER' && (finance.carryAppliedTotal > 0 || (typeof refunds !== 'undefined' && refunds.length))) { %>
 Mức phí chuẩn tháng: <%= formatMoney(finance.monthlyFee) %>đ/người (người đánh tiếp tự trừ tiền thừa tháng trước)<% } %>
 
 Chi tiết đã thu (tổng <%= formatMoney(finance.totalPaid) %>đ):
