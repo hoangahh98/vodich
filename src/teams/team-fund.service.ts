@@ -235,6 +235,7 @@ export class TeamFundService {
       const memberId = parseBigId(body.memberId);
       if (!memberId) throw new Error('Thiếu thông tin thành viên');
       await this.prisma.teamSurplusSettlement.deleteMany({ where: { teamId, memberId, fundMonth } });
+      await this.months.recompute(teamId, fundMonth);
       return 'Đã bỏ đánh dấu hoàn tiền';
     }
 
@@ -252,6 +253,7 @@ export class TeamFundService {
           }),
         ),
       );
+      await this.months.recompute(teamId, fundMonth);
       return `Đã đánh dấu hoàn tiền cho ${targets.length} thành viên`;
     }
 
@@ -264,6 +266,7 @@ export class TeamFundService {
       update: { refundedAmount: target.refundDue, refundedAt: new Date(), notes: cleanText(body.notes) },
       create: { teamId, memberId, fundMonth, refundedAmount: target.refundDue, refundedAt: new Date(), notes: cleanText(body.notes) },
     });
+    await this.months.recompute(teamId, fundMonth);
     return `Đã đánh dấu hoàn ${target.refundDue.toLocaleString('en-US')}đ cho ${target.displayName}`;
   }
 

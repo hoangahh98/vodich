@@ -30,12 +30,16 @@ export type MonthFundSettlementInput = {
   monthKey: string;
   feeMode?: string;
   carryMode?: CarryMode;
+  fundPreview?: boolean;
   monthlyFee: number;
   courtCost: number;
   otherCost: number;
   previousBalance: number;
   totalExpense: number;
   guestReceiptTotal: number;
+  refundSettledTotal?: number;
+  /** Tổng tiền còn nợ người nghỉ từ tháng trước chưa bấm trả (để không đem đi chia tiếp cho tháng sau). */
+  refundPendingTotal?: number;
   members: MonthMemberSettlementInput[];
 };
 
@@ -151,7 +155,7 @@ export function emptyCarryPlan(nextMonthKey: string, carryMode: CarryMode): Mont
   };
 }
 
-/** Tính kết quả vận hành cuối một tháng (số dư chơi chung + bảo lưu vượt mức + chênh lệch từng người). */
+/** Tính kết quả cuối một tháng: quỹ thực tế còn lại (theo tiền đã thu/đã hoàn/đã chi) và phần quỹ danh nghĩa để chia đều. */
 export function computeMonthOperatingResult(
   input: MonthFundSettlementInput,
   carryInOverride?: Map<string, number>,
@@ -183,11 +187,36 @@ export function computeMonthOperatingResult(
   });
 
   const baseTotalDue = fixedMembers.length * monthlyFee;
+  const fixedPaidTotal = fixedBreakdown.reduce((sum, m) => sum + m.paidAmount, 0);
   const legacyGuestPaid = guestMembers.reduce((sum, m) => sum + Number(m.paidAmount || 0), 0);
   const totalGuestPaid = legacyGuestPaid + Number(input.guestReceiptTotal || 0);
-  const totalSpent = Number(input.courtCost || 0) + Number(input.totalExpense || 0);
-  const operatingBalance = Number(input.previousBalance || 0) + baseTotalDue + totalGuestPaid - totalSpent;
+  const effectiveCourtCost = input.fundPreview ? 0 : Number(input.courtCost || 0);
+  const totalSpent = effectiveCourtCost + Number(input.totalExpense || 0);
+  const refundSettledTotal = Number(input.refundSettledTotal || 0);
   const unusedCarryTotal = fixedBreakdown.reduce((sum, m) => sum + m.unusedCarry, 0);
+  const paidDeltaTotal = fixedBreakdown.reduce((sum, m) => sum + m.paidDelta, 0);
+
+  if (carryMode === 'SHARED') {
+    const operatingBalance = Number(input.previousBalance || 0) + baseTotalDue + totalGuestPaid - totalSpent;
+    return {
+      monthKey: input.monthKey,
+      carryMode,
+      monthlyFee,
+      fixedCount: fixedMembers.length,
+      fixedBreakdown,
+      operatingBalance,
+      unusedCarryTotal,
+      endingCashBalance: operatingBalance + unusedCarryTotal,
+    };
+  }
+
+  // Ở chế độ chia theo người (PER_MEMBER): `endingCashBalance` là tiền mặt THỰC TẾ còn lại trong quỹ
+  // (= dư đầu tháng + đã thu thật - đã hoàn người nghỉ - đã chi). Phần dùng để chia đều cho các
+  // thành viên tháng đó tách riêng phần đóng thừa/thiếu cá nhân (`paidDeltaTotal`) và bảo lưu (`unusedCarryTotal`).
+  const totalPaid = fixedPaidTotal + totalGuestPaid;
+  const endingCashBalance = Number(input.previousBalance || 0) + totalPaid - refundSettledTotal - totalSpent;
+  const refundPendingTotal = Number(input.refundPendingTotal || 0);
+  const operatingBalance = endingCashBalance - refundPendingTotal - unusedCarryTotal - paidDeltaTotal;
 
   return {
     monthKey: input.monthKey,
@@ -197,7 +226,7 @@ export function computeMonthOperatingResult(
     fixedBreakdown,
     operatingBalance,
     unusedCarryTotal,
-    endingCashBalance: operatingBalance + unusedCarryTotal,
+    endingCashBalance,
   };
 }
 
@@ -239,11 +268,11 @@ export function computeNextMonthCarryPlan(
     };
   }
 
-  // PER_MEMBER: dương -> chia đều làm tròn xuống nghìn, phần lẻ giữ quỹ chung; âm -> chuyển nguyên âm vào quỹ chung.
+  // PER_MEMBER: dương -> chia đều làm tròn xuống nghìn (ví dụ 178,888 -> 178,000), phần lẻ giữ quỹ chung;
+  // âm -> chuyển nguyên âm vào quỹ chung. Tiền hoàn trả / mang sang cũng làm tròn xuống nghìn chẵn nhất.
   const fixedCount = prev.fixedCount;
   const canSplit = prev.operatingBalance > 0 && fixedCount > 0;
   const surplusPerMember = canSplit ? Math.floor(prev.operatingBalance / fixedCount / 1000) * 1000 : 0;
-  const commonRemainder = prev.operatingBalance - surplusPerMember * fixedCount;
 
   const refunds: RefundMemberItem[] = [];
   let continuingCarryTotal = 0;
@@ -253,7 +282,7 @@ export function computeNextMonthCarryPlan(
     const baseSurplus = item.unusedCarry + surplusPerMember;
     const personalDelta = item.paidDelta;
     const rawNet = baseSurplus + personalDelta;
-    const carryAvailable = Math.max(0, rawNet);
+    const carryAvailable = rawNet > 0 ? Math.floor(rawNet / 1000) * 1000 : 0;
     const debtRemaining = rawNet < 0 ? -rawNet : 0;
     const debtCovered = personalDelta < 0 ? Math.min(baseSurplus, -personalDelta) : 0;
     const continuing = nextFixedMemberIds.has(idKey);
@@ -321,6 +350,10 @@ export function computeNextMonthCarryPlan(
   const refundSettledTotal = refunds.filter((r) => r.settled).reduce((sum, r) => sum + r.settledAmount, 0);
   const pendingItems = refunds.filter((r) => !r.settled && r.refundDue > 0);
   const refundPendingTotal = pendingItems.reduce((sum, r) => sum + r.refundDue, 0);
+  // Quỹ giữ đội chưa chia = tổng tiền thật còn lại tháng trước - phần đã cấn trừ cho người đánh tiếp.
+  // Nhờ vậy `Tổng dư đầu tháng` (= continuingCarryTotal + commonRemainder) LUÔN khớp với `Quỹ còn lại`
+  // thực tế của tháng trước cho tới khi bấm nút Đã trả cho người nghỉ (lúc đó `endingCashBalance` giảm theo).
+  const commonRemainder = prev.endingCashBalance - continuingCarryTotal;
 
   return {
     hasPreviousMonth: true,

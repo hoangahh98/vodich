@@ -113,9 +113,11 @@ export class TeamMonthService {
     let fee = Number(fund.monthlyFee);
     if (fund.feeMode === 'AUTO') {
       const fixedCount = await this.prisma.teamMemberPayment.count({ where: { fundMonth, memberType: 'FIXED', member: { teamId } } });
+      const feeBasisPrev =
+        carryMode === 'PER_MEMBER' && carryPlan?.hasPreviousMonth ? carryPlan.previousMonthOperatingBalance : effectivePrevBalance;
       fee =
         carryMode === 'PER_MEMBER'
-          ? suggestMonthlyFeeForMode('PER_MEMBER', Number(fund.courtCost), Number(fund.otherCost), effectivePrevBalance, fixedCount)
+          ? suggestMonthlyFeeForMode('PER_MEMBER', Number(fund.courtCost), Number(fund.otherCost), feeBasisPrev, fixedCount)
           : suggestMonthlyFee(Number(fund.courtCost), Number(fund.otherCost), effectivePrevBalance, fixedCount);
       if (fee !== Number(fund.monthlyFee)) {
         await this.prisma.teamMonthFund.update({ where: { id: fund.id }, data: { monthlyFee: fee } });

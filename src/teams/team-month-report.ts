@@ -27,9 +27,11 @@ export type TeamMemberReportRow = TeamMemberWithPayment & {
 
 export type TeamFinanceSummary = {
   carryMode: CarryMode;
+  fundPreview: boolean;
   monthlyFee: number;
   suggestedMonthlyFee: number;
   courtCost: number;
+  effectiveCourtCost: number;
   guestPaid: number;
   otherCost: number;
   totalRequired: number;
@@ -55,6 +57,7 @@ export type TeamFinanceSummary = {
   totalDue: number;
   totalMissing: number;
   balance: number;
+  projectedBalance: number;
   operatingBalance: number;
   memberCount: number;
   fixedCount: number;
@@ -66,6 +69,7 @@ export type TeamFinanceSummary = {
 
 type TeamFundInput = {
   carryMode: CarryMode;
+  fundPreview: boolean;
   guestReceiptTotal?: number;
   monthlyFee: number;
   courtCost: number;
@@ -81,6 +85,7 @@ type TeamMonthReportInput = {
   fund: TeamMonthFund | null;
   expenses: TeamExpense[];
   previousMonthBalance: number;
+  fundPreview?: boolean;
   /** Khoản thu vãng lai theo buổi (bảng team_guest_receipt). Không có thì coi như 0. */
   guestReceipts?: Array<{ amount: unknown }>;
   /** Kết toán tiền thừa từ tháng trước (chế độ chia theo người PER_MEMBER). */
@@ -102,6 +107,7 @@ export class TeamMonthReportBuilder {
         : input.previousMonthBalance;
     const finance = this.finance(rows, input.expenses, {
       carryMode,
+      fundPreview: Boolean(input.fundPreview),
       guestReceiptTotal: (input.guestReceipts || []).reduce((sum, receipt) => sum + Number(receipt.amount || 0), 0),
       monthlyFee,
       courtCost: Number(input.fund?.courtCost || 0),
@@ -175,7 +181,7 @@ export class TeamMonthReportBuilder {
   }
 
   private finance(rows: TeamMemberReportRow[], expenses: TeamExpense[], fund: TeamFundInput): TeamFinanceSummary {
-    const { carryMode, monthlyFee, courtCost, previousCommonBalance, previousMonthBalance, settlement } = fund;
+    const { carryMode, fundPreview, monthlyFee, courtCost, previousCommonBalance, previousMonthBalance, settlement } = fund;
     // Tiền vãng lai là một số hạng RIÊNG của tổng quỹ, không gộp vào "tiền khác" (tiền khác
     // chỉ là số admin nhập tay ở Cài đặt). Gộp vào thì mỗi lần lưu Cài đặt sẽ ghi đè tiền
     // vãng lai xuống DB rồi tháng sau cộng tiếp thành hai lần.
@@ -195,21 +201,41 @@ export class TeamMonthReportBuilder {
     const paidCount = rows.filter((member) => member.paymentStatus === 'PAID').length;
     const fixedUnpaidCount = rows.filter((member) => member.memberType === 'FIXED' && member.paymentStatus !== 'PAID').length;
     const continuingCarryCount = rows.filter((member) => member.memberType === 'FIXED' && member.carryCredit > 0).length;
-    // Tổng quỹ = tiền cả đội CẦN đóng thêm + tổng dư đầu tháng mang sang (gồm phần dư đánh tiếp + quỹ lẻ) + vãng lai.
+    const refundTotal = settlement?.refundTotal ?? 0;
+    const refundPendingTotal = settlement?.refundPendingTotal ?? 0;
+    const refundSettledTotal = settlement?.refundSettledTotal ?? 0;
+    const refundPendingCount = settlement?.refundPendingCount ?? 0;
+    // Tổng quỹ dự kiến cuối tháng = tiền cần đóng thêm + dư đầu tháng + vãng lai.
     const totalFund = totalDue + previousBalance + guestPaid;
-    // Tổng đã chi = tiền sân + các khoản chi trong tháng (tiền sân không nằm trong bảng
-    // team_expense nên phải cộng tay, đừng nhầm với totalExpense).
-    const totalSpent = courtCost + totalExpense;
-    const balance = totalFund - totalSpent;
-    const operatingBalance = balance - unusedCarryTotal;
+    // Khi tháng CHƯA CHỐT, tiền sân chỉ để gợi ý mức phí chứ chưa tính vào "Tổng đã chi".
+    const effectiveCourtCost = carryMode === 'PER_MEMBER' && fundPreview ? 0 : courtCost;
+    const totalSpent = effectiveCourtCost + totalExpense;
+    const projectedSpent = courtCost + totalExpense;
+    const projectedBalance = totalFund - refundTotal - projectedSpent;
+    // Ở PER_MEMBER: `Quỹ còn lại` = tiền mặt THẬT đang giữ (= dư đầu tháng + đã thu thật - đã hoàn - đã chi).
+    // Nhờ đó tháng mới chưa thu/chưa chi gì giữ nguyên đúng số dư đầu tháng.
+    const balance =
+      carryMode === 'PER_MEMBER'
+        ? previousBalance + totalPaid - refundSettledTotal - totalSpent
+        : totalFund - totalSpent;
+    const paidDeltaTotal = rows
+      .filter((member) => member.memberType === 'FIXED')
+      .reduce((sum, member) => sum + member.difference, 0);
+    const operatingBalance =
+      carryMode === 'PER_MEMBER'
+        ? balance - refundPendingTotal - unusedCarryTotal - paidDeltaTotal
+        : balance - unusedCarryTotal;
     const suggestedPreviousMonthBalance =
       carryMode === 'PER_MEMBER' && settlement ? settlement.previousMonthCommonRemainder : previousMonthBalance;
+    const previousOpBal = settlement?.hasPreviousMonth ? settlement.previousMonthOperatingBalance : previousCommonBalance;
 
     return {
       carryMode,
+      fundPreview,
       monthlyFee,
-      suggestedMonthlyFee: suggestMonthlyFeeForMode(carryMode, courtCost, otherCost, previousCommonBalance, fixedCount),
+      suggestedMonthlyFee: suggestMonthlyFeeForMode(carryMode, courtCost, otherCost, carryMode === 'PER_MEMBER' ? previousOpBal : previousCommonBalance, fixedCount),
       courtCost,
+      effectiveCourtCost,
       guestPaid,
       otherCost,
       totalRequired: requiredCollection(courtCost, otherCost, previousCommonBalance),
@@ -219,10 +245,10 @@ export class TeamMonthReportBuilder {
       previousMonthBalance: suggestedPreviousMonthBalance,
       previousMonthTotalBalance: settlement?.hasPreviousMonth ? settlement.previousMonthTotalBalance : previousMonthBalance,
       surplusPerMember: settlement?.surplusPerMember ?? 0,
-      refundTotal: settlement?.refundTotal ?? 0,
-      refundPendingTotal: settlement?.refundPendingTotal ?? 0,
-      refundSettledTotal: settlement?.refundSettledTotal ?? 0,
-      refundPendingCount: settlement?.refundPendingCount ?? 0,
+      refundTotal,
+      refundPendingTotal,
+      refundSettledTotal,
+      refundPendingCount,
       continuingCarryCount,
       baseTotalDue,
       carryAppliedTotal,
@@ -234,9 +260,8 @@ export class TeamMonthReportBuilder {
       totalSpent,
       totalDue,
       totalMissing,
-      // Quỹ còn lại = Tổng quỹ - Tổng đã chi. Với chế độ chia theo người, phần quỹ chơi dùng để chia sang
-      // tháng sau là operatingBalance (đã tách riêng phần bảo lưu vượt mức unusedCarryTotal của cá nhân).
       balance,
+      projectedBalance,
       operatingBalance,
       memberCount: rows.length,
       fixedCount,

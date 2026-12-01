@@ -44,7 +44,7 @@ export class TeamDetailService {
     const carryMode: CarryMode = storedFund ? ((storedFund as { carryMode?: string }).carryMode === 'SHARED' ? 'SHARED' : 'PER_MEMBER') : 'PER_MEMBER';
     const settlement = await this.resolveCarryPlanForMonth(id, fundMonth, carryMode, members);
     const fund = storedFund ?? (await this.previewFund(id, fundMonth, settlement.nextPreviousCommonBalance, members, carryMode));
-    const report = this.monthReportBuilder.build({ members, players, fund, expenses, previousMonthBalance, guestReceipts, settlement });
+    const report = this.monthReportBuilder.build({ members, players, fund, expenses, previousMonthBalance, fundPreview, guestReceipts, settlement });
     return {
       team,
       members: report.members,
@@ -82,7 +82,7 @@ export class TeamDetailService {
     const carryMode: CarryMode = storedFund ? ((storedFund as { carryMode?: string }).carryMode === 'SHARED' ? 'SHARED' : 'PER_MEMBER') : 'PER_MEMBER';
     const settlement = await this.resolveCarryPlanForMonth(id, fundMonth, carryMode, members);
     const fund = storedFund ?? (await this.previewFund(id, fundMonth, settlement.nextPreviousCommonBalance, members, carryMode));
-    const report = this.monthReportBuilder.build({ members, players: [], fund, expenses, previousMonthBalance, guestReceipts, settlement });
+    const report = this.monthReportBuilder.build({ members, players: [], fund, expenses, previousMonthBalance, fundPreview, guestReceipts, settlement });
     return { team, members: report.members, finance: report.finance, fundPreview, guestReceipts, refunds: report.refunds };
   }
 
@@ -188,10 +188,10 @@ export class TeamDetailService {
     const startMonth = monthDate(chainKeys[0]);
     const settlementsPromise =
       typeof this.prisma.teamSurplusSettlement?.findMany === 'function'
-        ? this.prisma.teamSurplusSettlement.findMany({ where: { teamId, fundMonth: targetMonth } })
+        ? this.prisma.teamSurplusSettlement.findMany({ where: { teamId, fundMonth: { gte: startMonth, lte: targetMonth } } })
         : Promise.resolve([]);
 
-    const [allPayments, allExpenses, allReceipts, settlements, resolvedTargetMembers] = await Promise.all([
+    const [allPayments, allExpenses, allReceipts, allSettlements, resolvedTargetMembers] = await Promise.all([
       this.prisma.teamMemberPayment.findMany({
         where: { fundMonth: { gte: startMonth, lt: targetMonth }, member: { teamId } },
         include: { member: { include: { player: true } } },
@@ -202,6 +202,14 @@ export class TeamDetailService {
       settlementsPromise,
       targetMembers ? Promise.resolve(targetMembers) : this.monthRoster(teamId, targetMonth),
     ]);
+
+    const settlementsByMonth = new Map<string, typeof allSettlements>();
+    for (const s of allSettlements) {
+      const key = s.fundMonth.toISOString().slice(0, 7);
+      const list = settlementsByMonth.get(key) || [];
+      list.push(s);
+      settlementsByMonth.set(key, list);
+    }
 
     const paymentsByMonth = new Map<string, typeof allPayments>();
     for (const p of allPayments) {
@@ -225,6 +233,7 @@ export class TeamDetailService {
 
     let carryInMap = new Map<string, number>();
     let computedPrevCommonBalance: number | null = null;
+    let prevStepPlan: MonthCarryPlan | null = null;
     let lastOperatingResult: MonthOperatingResult | null = null;
 
     for (let i = 0; i < chainKeys.length; i++) {
@@ -233,13 +242,19 @@ export class TeamDetailService {
       const fMode = ((f as { carryMode?: string }).carryMode === 'PER_MEMBER' ? 'PER_MEMBER' : 'SHARED') as CarryMode;
       const rows = paymentsByMonth.get(key) || [];
       const fixedCount = rows.filter((p) => (p.memberType || p.member.memberType) === 'FIXED').length;
-      const effectivePrevBalance =
+      const monthSettlements = settlementsByMonth.get(key) || [];
+      const monthSettledTotal = monthSettlements.reduce((sum, s) => sum + Number(s.refundedAmount || 0), 0);
+
+      const effectivePrevCommon =
         i > 0 && f.feeMode === 'AUTO' && computedPrevCommonBalance !== null
           ? computedPrevCommonBalance
           : Number(f.previousBalance || 0);
+      const continuingCarryInStep = prevStepPlan ? prevStepPlan.continuingCarryTotal : 0;
+      const actualOpeningCash = fMode === 'PER_MEMBER' ? effectivePrevCommon + continuingCarryInStep : effectivePrevCommon;
+      const feeBasisPrev = prevStepPlan ? prevStepPlan.previousMonthOperatingBalance : effectivePrevCommon;
       const effectiveMonthlyFee =
         i > 0 && f.feeMode === 'AUTO'
-          ? suggestMonthlyFeeForMode(fMode, Number(f.courtCost || 0), Number(f.otherCost || 0), effectivePrevBalance, fixedCount)
+          ? suggestMonthlyFeeForMode(fMode, Number(f.courtCost || 0), Number(f.otherCost || 0), feeBasisPrev, fixedCount)
           : Number(f.monthlyFee || 0);
 
       lastOperatingResult = computeMonthOperatingResult(
@@ -247,12 +262,15 @@ export class TeamDetailService {
           monthKey: key,
           feeMode: f.feeMode,
           carryMode: fMode,
+          fundPreview: false,
           monthlyFee: effectiveMonthlyFee,
           courtCost: Number(f.courtCost || 0),
           otherCost: Number(f.otherCost || 0),
-          previousBalance: effectivePrevBalance,
+          previousBalance: actualOpeningCash,
           totalExpense: expenseByMonth.get(key) || 0,
           guestReceiptTotal: receiptByMonth.get(key) || 0,
+          refundSettledTotal: monthSettledTotal,
+          refundPendingTotal: prevStepPlan ? prevStepPlan.refundPendingTotal : 0,
           members: rows.map((p) => ({
             memberId: p.memberId,
             playerId: p.member.playerId,
@@ -272,13 +290,19 @@ export class TeamDetailService {
         const nextFMode = ((nextF as { carryMode?: string }).carryMode === 'PER_MEMBER' ? 'PER_MEMBER' : 'SHARED') as CarryMode;
         const nextRows = paymentsByMonth.get(nextKey) || [];
         const stepFixedIds = new Set(nextRows.filter((p) => (p.memberType || p.member.memberType) === 'FIXED').map((p) => p.memberId.toString()));
-        const stepPlan = computeNextMonthCarryPlan(lastOperatingResult, nextKey, nextFMode, stepFixedIds, []);
-        carryInMap = stepPlan.carryByMemberId;
-        computedPrevCommonBalance = stepPlan.nextPreviousCommonBalance;
+        const nextSettlements = (settlementsByMonth.get(nextKey) || []).map((s) => ({
+          memberId: s.memberId,
+          refundedAmount: Number(s.refundedAmount || 0),
+          refundedAt: s.refundedAt,
+        }));
+        prevStepPlan = computeNextMonthCarryPlan(lastOperatingResult, nextKey, nextFMode, stepFixedIds, nextSettlements);
+        carryInMap = prevStepPlan.carryByMemberId;
+        computedPrevCommonBalance = prevStepPlan.nextPreviousCommonBalance;
       }
     }
 
-    const mappedSettlements: SurplusSettlementRecord[] = settlements.map((s) => ({
+    const targetSettlements = settlementsByMonth.get(targetKey) || [];
+    const mappedSettlements: SurplusSettlementRecord[] = targetSettlements.map((s) => ({
       memberId: s.memberId,
       refundedAmount: Number(s.refundedAmount || 0),
       refundedAt: s.refundedAt,
@@ -289,31 +313,36 @@ export class TeamDetailService {
 
   async previousMonthBalance(teamId: bigint, fundMonth: Date) {
     const previousMonth = addMonths(fundMonth, -1);
-    const [fund, payments, expenses, receipts] = await Promise.all([
+    const settlementsPromise =
+      typeof this.prisma.teamSurplusSettlement?.findMany === 'function'
+        ? this.prisma.teamSurplusSettlement.findMany({ where: { teamId, fundMonth: previousMonth } })
+        : Promise.resolve([]);
+    const [fund, payments, expenses, receipts, prevSettlements] = await Promise.all([
       this.prisma.teamMonthFund.findUnique({ where: { teamId_fundMonth: { teamId, fundMonth: previousMonth } } }),
       this.prisma.teamMemberPayment.findMany({ where: { fundMonth: previousMonth, member: { teamId } }, include: { member: true } }),
       this.prisma.teamExpense.findMany({ where: { teamId, expenseMonth: previousMonth } }),
       this.prisma.teamGuestReceipt.findMany({ where: { teamId, receiptMonth: previousMonth } }),
+      settlementsPromise,
     ]);
     if (!fund) return 0;
-    // Đi đúng công thức balance của team-month-report.ts: (phải đóng + dư trước + vãng lai)
-    // - (tiền sân + khoản chi). Với tháng PER_MEMBER, cộng thêm phần bảo lưu chưa tiêu hết (unusedCarry)
-    // nếu có ai mang tiền thừa vượt mức phí tháng đó.
     const typeOf = (payment: (typeof payments)[number]) => payment.memberType || payment.member.memberType;
     const isPerMember = (fund as { carryMode?: string }).carryMode === 'PER_MEMBER';
     const monthlyFee = Number(fund.monthlyFee || 0);
     const fixedPayments = payments.filter((payment) => typeOf(payment) === 'FIXED');
-    const fixedCount = fixedPayments.length;
-    const totalDue = monthlyFee * fixedCount;
-    const unusedCarryTotal = isPerMember
-      ? fixedPayments.reduce((sum, p) => sum + Math.max(0, Number((p as { carryAmount?: unknown }).carryAmount || 0) - monthlyFee), 0)
-      : 0;
     const guestPaid =
       payments
         .filter((payment) => typeOf(payment) === 'GUEST' && payment.paymentStatus === 'PAID')
         .reduce((sum, payment) => sum + Number(payment.paidAmount), 0) + receipts.reduce((sum, receipt) => sum + Number(receipt.amount), 0);
     const totalExpense = expenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
-    return Number(fund.previousBalance || 0) + totalDue + guestPaid - Number(fund.courtCost || 0) - totalExpense + unusedCarryTotal;
+    if (isPerMember) {
+      const carryInTotal = fixedPayments.reduce((sum, p) => sum + Number((p as { carryAmount?: unknown }).carryAmount || 0), 0);
+      const fixedPaid = fixedPayments.reduce((sum, p) => sum + Number(p.paidAmount || 0), 0);
+      const refundSettled = prevSettlements.reduce((sum, s) => sum + Number(s.refundedAmount || 0), 0);
+      return Number(fund.previousBalance || 0) + carryInTotal + fixedPaid + guestPaid - refundSettled - Number(fund.courtCost || 0) - totalExpense;
+    }
+    const fixedCount = fixedPayments.length;
+    const totalDue = monthlyFee * fixedCount;
+    return Number(fund.previousBalance || 0) + totalDue + guestPaid - Number(fund.courtCost || 0) - totalExpense;
   }
 
   private availableAdmins(teamId: bigint, ownerAdminId?: bigint | null) {

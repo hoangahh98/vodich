@@ -39,8 +39,9 @@ Mọi cập nhật mọi người có thể theo dõi tại đây nhé.</textare
         <textarea id="teamFundReportText" rows="18" readonly>Cập nhật quỹ nước - "<%= team.name %>"
 Tháng: <%= selectedMonth %>
 
-Tổng quỹ: <%= formatMoney(finance.totalFund) %>đ (<% if (finance.carryMode === 'PER_MEMBER') { %>tổng phí <%= finance.fixedCount %> suất <%= formatMoney(finance.baseTotalDue) %>đ: trừ dư cũ <%= formatMoney(finance.carryAppliedTotal) %>đ + thu thêm <%= formatMoney(finance.totalDue) %>đ<% if (finance.previousCommonBalance) { %> + quỹ giữ đội <%= formatMoney(finance.previousCommonBalance) %>đ<% } %><% } else { %>cả đội phải đóng <%= formatMoney(finance.totalDue) %>đ + còn lại tháng trước <%= formatMoney(finance.previousBalance) %>đ<% } %><% if (finance.guestPaid) { %> + người chơi vãng lai đóng <%= formatMoney(finance.guestPaid) %>đ<% } %>)
-Còn lại: <%= formatMoney(finance.balance) %>đ<% if (finance.carryMode === 'PER_MEMBER' && (finance.carryAppliedTotal > 0 || (typeof refunds !== 'undefined' && refunds.length))) { %>
+Tổng dư đầu tháng: <%= formatMoney(finance.previousBalance) %>đ
+Còn lại hiện tại: <%= formatMoney(finance.balance) %>đ (= Dư đầu tháng <%= formatMoney(finance.previousBalance) %>đ + Đã thu <%= formatMoney(finance.totalPaid) %>đ<% if (finance.refundSettledTotal > 0) { %> − Đã hoàn người nghỉ <%= formatMoney(finance.refundSettledTotal) %>đ<% } %> − Đã chi <%= formatMoney(finance.totalSpent) %>đ)<% if (finance.projectedBalance !== finance.balance) { %>
+Dự kiến cuối tháng (khi thu đủ): <%= formatMoney(finance.projectedBalance) %>đ<% } %><% if (finance.carryMode === 'PER_MEMBER' && (finance.carryAppliedTotal > 0 || (typeof refunds !== 'undefined' && refunds.length))) { %>
 Mức phí chuẩn tháng: <%= formatMoney(finance.monthlyFee) %>đ/người (người đánh tiếp tự trừ tiền thừa tháng trước)<% } %>
 
 Chi tiết đã thu (tổng <%= formatMoney(finance.totalPaid) %>đ):
@@ -50,7 +51,7 @@ Chi tiết đã thu (tổng <%= formatMoney(finance.totalPaid) %>đ):
 <% }) %><% reportReceipts.forEach((receipt) => { %>  + <%= new Date(receipt.receiptDate).toLocaleDateString('vi-VN') %> <%= receipt.player ? receipt.player.displayName : receipt.guestName %>: <%= formatMoney(receipt.amount) %>đ
 <% }) %>
 Chi tiết đã chi (tổng <%= formatMoney(finance.totalSpent) %>đ):
-- Tiền sân: <%= formatMoney(finance.courtCost) %>đ
+- Tiền sân<% if (finance.fundPreview && finance.carryMode === 'PER_MEMBER') { %> (chưa chốt)<% } %>: <%= formatMoney(finance.effectiveCourtCost) %>đ
 <% expenses.forEach((expense) => { %>- <%= expense.expenseDate ? new Date(expense.expenseDate).toLocaleDateString('vi-VN') : selectedMonth %>: <%= expense.content %> - <%= formatMoney(expense.amount) %>đ<% if (expense.notes) { %> (<%= expense.notes %>)<% } %>
 <% }) %>
 Thành viên còn thiếu quỹ (tổng còn thiếu <%= formatMoney(finance.totalMissing) %>đ):

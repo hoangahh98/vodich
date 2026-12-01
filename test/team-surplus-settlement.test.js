@@ -43,7 +43,7 @@ test('chia thừa theo người (PER_MEMBER): đánh tiếp trừ vào phí, ng�
   const plan = computeNextMonthCarryPlan(novResult, '2026-12', 'PER_MEMBER', decFixedIds, []);
 
   assert.equal(plan.surplusPerMember, 100000, '1.008.000 / 10 làm tròn xuống nghìn = 100k/người');
-  assert.equal(plan.nextPreviousCommonBalance, 8000, 'lẻ 8.000đ giữ quỹ chung');
+  assert.equal(plan.nextPreviousCommonBalance, 208000, '8.000đ lẻ giữ đội + 200.000đ giữ hộ 2 người nghỉ chưa trả');
   assert.equal(plan.continuingCarryTotal, 800000, '8 người đánh tiếp × 100k = 800k');
   assert.equal(plan.refundTotal, 200000, '2 người nghỉ × 100k = 200k');
   assert.equal(plan.refundPendingCount, 2);
@@ -74,9 +74,10 @@ test('chia thừa theo người (PER_MEMBER): đánh tiếp trừ vào phí, ng�
     player: { id: BigInt(id) + 100n, displayName: `VDV ${id}`, email: `v${id}@test` },
     payments: [],
   }));
-  const report = new TeamMonthReportBuilder().build({
+  const reportPreview = new TeamMonthReportBuilder().build({
     members: decMembers,
     players: [],
+    fundPreview: true,
     fund: {
       monthlyFee: decBaseFee,
       courtCost: 5000000,
@@ -89,17 +90,47 @@ test('chia thừa theo người (PER_MEMBER): đánh tiếp trừ vào phí, ng�
     settlement: plan,
   });
 
-  const vdv1 = report.members.find((m) => m.player.displayName === 'VDV 1');
-  const vdv11 = report.members.find((m) => m.player.displayName === 'VDV 11');
+  const vdv1 = reportPreview.members.find((m) => m.player.displayName === 'VDV 1');
+  const vdv11 = reportPreview.members.find((m) => m.player.displayName === 'VDV 11');
   assert.equal(vdv1.baseExpectedAmount, 500000);
   assert.equal(vdv1.carryCredit, 100000);
   assert.equal(vdv1.expectedAmount, 400000, 'người cũ đánh tiếp chỉ đóng thêm 400k');
   assert.equal(vdv11.carryCredit, 0);
   assert.equal(vdv11.expectedAmount, 500000, 'người mới đóng đủ 500k');
 
-  assert.equal(report.finance.previousBalance, 808000, 'tổng dư đầu tháng = 800k đánh tiếp + 8k lẻ');
-  assert.equal(report.finance.totalDue, 4200000, '8×400k + 2×500k = 4.200.000đ cần thu');
-  assert.equal(report.finance.balance, 8000, '808k + 4.200k - 5.000k = đúng 8k lẻ còn lại');
+  assert.equal(reportPreview.finance.previousBalance, 1008000, 'tổng dư đầu tháng giữ nguyên 1.008.000đ khi chưa hoàn tiền người nghỉ');
+  assert.equal(reportPreview.finance.totalDue, 4200000, '8×400k + 2×500k = 4.200.000đ cần thu');
+  assert.equal(reportPreview.finance.totalSpent, 0, 'tháng chưa chốt chưa tính tiền sân vào Tổng đã chi');
+  assert.equal(reportPreview.finance.balance, 1008000, 'tháng mới chưa thu/chưa chi/chưa trả ai -> Quỹ còn lại giữ nguyên 1.008.000đ');
+  assert.equal(reportPreview.finance.projectedBalance, 8000, 'dự kiến cuối tháng (thu đủ & hoàn 200k & trả sân 5tr) = đúng 8k lẻ');
+
+  // Khi tất cả đóng đủ ở tháng 12, đã chốt sân và đã bấm hoàn đủ 200k cho 2 người nghỉ:
+  const paidMembers = decMembers.map((m) => ({
+    ...m,
+    payments: [{ paidAmount: decFixedIds.has(m.id.toString()) && Number(m.id) <= 8 ? 400000 : 500000, paymentStatus: 'PAID' }],
+  }));
+  const settledPlan = computeNextMonthCarryPlan(novResult, '2026-12', 'PER_MEMBER', decFixedIds, [
+    { memberId: 9n, refundedAmount: 100000, refundedAt: new Date() },
+    { memberId: 10n, refundedAmount: 100000, refundedAt: new Date() },
+  ]);
+  const reportClosed = new TeamMonthReportBuilder().build({
+    members: paidMembers,
+    players: [],
+    fundPreview: false,
+    fund: {
+      monthlyFee: decBaseFee,
+      courtCost: 5000000,
+      otherCost: 0,
+      previousBalance: settledPlan.nextPreviousCommonBalance,
+      carryMode: 'PER_MEMBER',
+    },
+    expenses: [],
+    previousMonthBalance: novResult.operatingBalance,
+    settlement: settledPlan,
+  });
+  assert.equal(reportClosed.finance.totalPaid, 4200000);
+  assert.equal(reportClosed.finance.totalSpent, 5000000);
+  assert.equal(reportClosed.finance.balance, 8000, '1.008k + 4.200k - 200k (đã hoàn) - 5.000k = đúng 8k lẻ');
 });
 
 test('đóng lố, đóng thiếu ít và đóng thiếu nhiều ở tháng trước tự bù trừ chuẩn từng đồng', () => {
@@ -177,14 +208,14 @@ test('siêu thừa (carry > phí tháng mới) + người nghỉ đã hoàn ti�
       { ...makeMember(2, 'Bình', 'FIXED', 400000), carryIn: 0 },
     ],
   });
-  // Để thử siêu thừa đúng chuẩn: tháng 11 An đóng 0đ (vì đã dư 600k >= 400k) -> unusedCarry = 200k.
+  // Để thử siêu thừa đúng chuẩn: đầu kỳ ví đang giữ 600k của An; An đóng thêm 0đ (dùng 400k -> còn 200k bảo lưu), Bình đóng 400k, sân 800k.
   const cleanResult = computeMonthOperatingResult({
     monthKey: '2026-11',
     carryMode: 'PER_MEMBER',
     monthlyFee: 400000,
     courtCost: 800000,
     otherCost: 0,
-    previousBalance: 0,
+    previousBalance: 600000,
     totalExpense: 0,
     guestReceiptTotal: 0,
     members: [
@@ -192,7 +223,7 @@ test('siêu thừa (carry > phí tháng mới) + người nghỉ đã hoàn ti�
       { ...makeMember(2, 'Bình', 'FIXED', 400000), carryIn: 0 },
     ],
   });
-  // Quỹ chơi T11: 0 + 800k - 800k = 0đ; bảo lưu của An = 200k.
+  // Tiền mặt cuối kỳ = 600k + 400k - 800k = 200k (chính là phần bảo lưu của An); quỹ chơi còn dư = 0đ.
   assert.equal(cleanResult.operatingBalance, 0);
   assert.equal(cleanResult.unusedCarryTotal, 200000);
   assert.equal(cleanResult.endingCashBalance, 200000);
@@ -208,6 +239,71 @@ test('siêu thừa (carry > phí tháng mới) + người nghỉ đã hoàn ti�
   assert.equal(plan.carryByMemberId.get('1'), 150000, 'bảo lưu 200k trừ 50k đã hoàn trước khi quay lại = 150k');
   assert.equal(plan.detailByMemberId.get('1').alreadyRefunded, 50000);
   assert.equal(plan.carryByMemberId.get('2'), undefined, 'Bình không được hưởng phần bảo lưu 200k của An');
+});
+
+test('hoàn tiền chẵn nghìn nhất có thể (vd 178.888đ -> 178.000đ) và tháng 11 chưa chốt giữ nguyên 170k', () => {
+  // 6 người tháng 10 dư 1.073.328đ -> 178.888đ/người -> làm tròn xuống 178.000đ.
+  const octLarge = computeMonthOperatingResult({
+    monthKey: '2026-10',
+    carryMode: 'SHARED',
+    monthlyFee: 400000,
+    courtCost: 1326672,
+    otherCost: 0,
+    previousBalance: 0,
+    totalExpense: 0,
+    guestReceiptTotal: 0,
+    members: Array.from({ length: 6 }, (_, i) => makeMember(i + 1, `P${i + 1}`, 'FIXED', 400000)),
+  });
+  const largePlan = computeNextMonthCarryPlan(octLarge, '2026-11', 'PER_MEMBER', new Set(['1', '2', '3', '4', '5']), []);
+  assert.equal(largePlan.surplusPerMember, 178000, '178.888đ trả chẵn xuống 178.000đ');
+  assert.equal(largePlan.refunds[0].refundDue, 178000);
+
+  // Kịch bản đúng ảnh user: Tháng 10 dư 170k (6 người = 28k/người, lẻ 2k), Tháng 11 chưa chốt chưa chi gì.
+  const octResult = computeMonthOperatingResult({
+    monthKey: '2026-10',
+    carryMode: 'SHARED',
+    monthlyFee: 167000,
+    courtCost: 1000000,
+    otherCost: 0,
+    previousBalance: 0,
+    totalExpense: 132000,
+    guestReceiptTotal: 300000,
+    members: Array.from({ length: 6 }, (_, i) => makeMember(i + 1, `P${i + 1}`, 'FIXED', 167000)),
+  });
+  assert.equal(octResult.endingCashBalance, 170000);
+  const novPlan = computeNextMonthCarryPlan(octResult, '2026-11', 'PER_MEMBER', new Set(['1', '2', '3', '4', '5', '6']), []);
+  assert.equal(novPlan.previousMonthTotalBalance, 170000);
+  assert.equal(novPlan.surplusPerMember, 28000);
+
+  const novReport = new TeamMonthReportBuilder().build({
+    members: Array.from({ length: 6 }, (_, i) => ({
+      id: BigInt(i + 1),
+      teamId: 1n,
+      playerId: BigInt(i + 101),
+      memberType: 'FIXED',
+      active: true,
+      notes: null,
+      createdAt: new Date(),
+      player: { id: BigInt(i + 101), displayName: `P${i + 1}`, email: `p${i}@test` },
+      payments: [],
+    })),
+    players: [],
+    fundPreview: true,
+    fund: {
+      monthlyFee: 167000,
+      courtCost: 1000000,
+      otherCost: 0,
+      previousBalance: novPlan.nextPreviousCommonBalance,
+      carryMode: 'PER_MEMBER',
+    },
+    expenses: [],
+    previousMonthBalance: 170000,
+    settlement: novPlan,
+  });
+  assert.equal(novReport.finance.previousBalance, 170000);
+  assert.equal(novReport.finance.totalSpent, 0);
+  assert.equal(novReport.finance.balance, 170000, 'tháng mới chưa chi gì, dư đầu 170k thì còn lại vẫn phải là 170k');
+  assert.equal(novReport.finance.projectedBalance, 4000, 'dự kiến cuối tháng thu đủ trừ sân 1tr mới còn 4k');
 });
 
 test('TeamFundService: markAllPaid chỉ nâng lên mức cần đóng sau trừ tiền thừa; settleSurplusRefund ghi/hủy chuẩn server', async () => {
@@ -238,7 +334,7 @@ test('TeamFundService: markAllPaid chỉ nâng lên mức cần đóng sau trừ
       refunds: [{ memberId: 9n, displayName: 'Lê B', refundDue: 120000, settled: false, mismatch: false }],
     }),
   };
-  const months = { ensureMonth: async () => undefined };
+  const months = { ensureMonth: async () => undefined, recompute: async () => undefined };
   const service = new TeamFundService(detail, prisma, months);
 
   await service.updatePayments(1n, '2026-12', { markAllPaid: '1', amount_1: '', amount_2: '' });
@@ -358,16 +454,18 @@ test('render các tab Đội bóng (overview, income, settings, members, email-m
     ],
     finance: {
       carryMode: 'PER_MEMBER',
+      fundPreview: false,
       monthlyFee: 500000,
       suggestedMonthlyFee: 500000,
       courtCost: 5000000,
+      effectiveCourtCost: 5000000,
       guestPaid: 0,
       otherCost: 0,
       totalRequired: 4992000,
-      previousCommonBalance: 8000,
+      previousCommonBalance: 108000,
       previousCarryBalance: 100000,
-      previousBalance: 108000,
-      previousMonthBalance: 8000,
+      previousBalance: 208000,
+      previousMonthBalance: 108000,
       previousMonthTotalBalance: 1008000,
       surplusPerMember: 100000,
       refundTotal: 100000,
@@ -380,12 +478,13 @@ test('render các tab Đội bóng (overview, income, settings, members, email-m
       unusedCarryTotal: 0,
       totalPaid: 0,
       fixedPaid: 0,
-      totalFund: 508000,
+      totalFund: 608000,
       totalExpense: 0,
       totalSpent: 5000000,
       totalDue: 400000,
       totalMissing: 400000,
-      balance: -4492000,
+      balance: -4792000,
+      projectedBalance: -4492000,
       operatingBalance: -4492000,
       memberCount: 1,
       fixedCount: 1,
@@ -409,9 +508,10 @@ test('render các tab Đội bóng (overview, income, settings, members, email-m
 
   const overviewHtml = await renderView('teams/detail.ejs', { ...detailLocals, section: 'overview' });
   assert.match(overviewHtml, /Trừ 1 người đánh tiếp: 100,000đ/);
-  assert.match(overviewHtml, /Quỹ lẻ\/âm giữ đội: 8,000đ/);
-  assert.match(overviewHtml, /Tách hoàn người nghỉ: 100,000đ/);
-  assert.match(overviewHtml, /Tổng phí 1 suất 500,000đ \(100,000đ trừ dư \+ 400,000đ thu thêm\)/);
+  assert.match(overviewHtml, /Hoàn người nghỉ: 100,000đ/);
+  assert.match(overviewHtml, /Quỹ giữ đội: 8,000đ/);
+  assert.match(overviewHtml, /= Dư đầu tháng 208,000đ \+ Đã thu 0đ − Đã chi 5,000,000đ/);
+  assert.match(overviewHtml, /Dự kiến cuối tháng/);
 
   const settingsHtml = await renderView('teams/detail.ejs', { ...detailLocals, section: 'settings' });
   assert.match(settingsHtml, /name="courtCost"/);
