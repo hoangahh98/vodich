@@ -95,6 +95,10 @@ export class TeamService {
     return this.fund.updatePayments(teamId, month, body);
   }
 
+  settleSurplusRefund(teamId: bigint, month: string, body: Record<string, string | undefined>) {
+    return this.fund.settleSurplusRefund(teamId, month, body);
+  }
+
   addExpense(teamId: bigint, month: string, expenseDate: string, content: string, amount: string, notes?: string) {
     return this.expenses.addExpense(teamId, month, expenseDate, content, amount, notes);
   }

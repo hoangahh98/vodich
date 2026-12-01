@@ -1,10 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { CarryMode } from '../common/enums';
 import { isRootAdmin } from '../common/admin-scope';
 import { PrismaService } from '../prisma.service';
 import { minimumFeeForTournament } from '../tournaments/tournament-money';
+import { TeamDetailService } from '../teams/team-detail.service';
 import { TeamMemberService } from '../teams/team-member.service';
-import { monthDate } from '../teams/team-utils';
+import { addMonths, monthDate } from '../teams/team-utils';
 import { CurrentUser } from '../types';
 
 export interface RemovalPreview {
@@ -20,6 +22,8 @@ export interface RemovalPreview {
     current: { paid: number; expected: number; shortfall: number; dropFromMonth: boolean };
     debts: Array<{ month: string; shortfall: number }>;
     totalPaid: number;
+    /** Ước lượng hoàn tiền thừa từ tháng liền trước nếu rời đội từ `month` (chỉ có khi dữ liệu đầy đủ). */
+    refundEstimate?: { previousMonth: string; carryAvailable: number; debtRemaining: number } | null;
   }>;
   unpaidTournaments: Array<{ tournamentId: bigint; name: string; amount: number }>;
   hasWarnings: boolean;
@@ -43,6 +47,7 @@ export class GroupService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly teamMembers: TeamMemberService,
+    @Optional() private readonly teamDetail?: TeamDetailService,
   ) {}
 
   scope(user: CurrentUser): Prisma.PlayerGroupWhereInput {
@@ -143,18 +148,39 @@ export class GroupService {
       const rows = member?.payments || [];
       const rowOf = (key: string) => rows.find((row) => row.fundMonth.toISOString().slice(0, 7) === key);
       const currentRow = rowOf(monthKey);
-      const currentExpected = currentRow?.memberType === 'GUEST' ? 0 : feeByMonth.get(monthKey) || 0;
+      const rawExpected = currentRow?.memberType === 'GUEST' ? 0 : feeByMonth.get(monthKey) || 0;
+      const currentCarry = Number((currentRow as { carryAmount?: unknown } | undefined)?.carryAmount || 0);
+      const currentExpected = Math.max(0, rawExpected - currentCarry);
       const currentPaid = Number(currentRow?.paidAmount || 0);
       const debts = rows
         .filter((row) => row.fundMonth < fundMonth && (row.memberType || member?.memberType) === 'FIXED')
         .map((row) => {
           const key = row.fundMonth.toISOString().slice(0, 7);
-          return { month: key, shortfall: Math.max(0, (feeByMonth.get(key) || 0) - Number(row.paidAmount || 0)) };
+          const need = Math.max(0, (feeByMonth.get(key) || 0) - Number((row as { carryAmount?: unknown }).carryAmount || 0));
+          return { month: key, shortfall: Math.max(0, need - Number(row.paidAmount || 0)) };
         })
         .filter((debt) => debt.shortfall > 0);
       const willLeave = Boolean(member) && otherGroups.length === 0;
       // Khớp TeamMemberService.removeMember: rời đội mà tháng này chưa đóng thì dòng tháng bị bỏ, không còn nợ.
       const dropFromMonth = willLeave && currentPaid <= 0;
+      let refundEstimate: { previousMonth: string; carryAvailable: number; debtRemaining: number } | null = null;
+      if (willLeave && member && this.teamDetail && typeof this.prisma.teamExpense?.findMany === 'function') {
+        const currentFund = funds.find((fund) => fund.fundMonth.toISOString().slice(0, 7) === monthKey) as { carryMode?: string } | undefined;
+        const targetMode: CarryMode = currentFund?.carryMode === 'SHARED' ? 'SHARED' : 'PER_MEMBER';
+        if (targetMode === 'PER_MEMBER') {
+          const roster = await this.teamDetail.monthRoster(teamId, fundMonth);
+          const simulatedRoster = roster.filter((r) => !(r.id === member.id && currentPaid <= 0));
+          const plan = await this.teamDetail.resolveCarryPlanForMonth(teamId, fundMonth, 'PER_MEMBER', simulatedRoster);
+          const detail = plan.detailByMemberId.get(member.id.toString());
+          if (detail && !detail.continuing && (detail.carryAvailable > 0 || detail.debtRemaining > 0)) {
+            refundEstimate = {
+              previousMonth: addMonths(fundMonth, -1).toISOString().slice(0, 7),
+              carryAvailable: detail.carryAvailable,
+              debtRemaining: detail.debtRemaining,
+            };
+          }
+        }
+      }
       teams.push({
         team: link.team,
         isMember: Boolean(member),
@@ -163,6 +189,7 @@ export class GroupService {
         current: { paid: currentPaid, expected: currentExpected, shortfall: dropFromMonth ? 0 : Math.max(0, currentExpected - currentPaid), dropFromMonth },
         debts,
         totalPaid: rows.reduce((sum, row) => sum + Number(row.paidAmount || 0), 0),
+        ...(refundEstimate ? { refundEstimate } : {}),
       });
     }
     const registrations = await this.prisma.tournamentRegistration.findMany({

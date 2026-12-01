@@ -11,7 +11,12 @@
           <span><%- include('../partials/icon', { name: 'calendar' }) %>Tháng <%= preview.month %></span>
         </div>
       </div>
-      <div class="feature-hero-art"><div class="ball3d" aria-hidden="true"></div></div>
+      <div class="team-hero-tools">
+        <form method="get" action="/groups/<%= preview.group.id %>/members/<%= preview.player.id %>/remove" class="month-filter">
+          <label for="removeMonthSelect">Rời từ tháng</label>
+          <input type="month" id="removeMonthSelect" name="month" value="<%= preview.month %>" min="<%= typeof minMonth !== 'undefined' ? minMonth : preview.month %>" data-autosubmit>
+        </form>
+      </div>
     </div>
   </section>
 
@@ -31,6 +36,15 @@
             <div class="kv"><span>Tháng <%= preview.month %> đã thu / mức phí</span><strong><%= formatMoney(item.current.paid) %> / <%= formatMoney(item.current.expected) %>đ<% if (item.current.dropFromMonth) { %> <span class="badge">chưa đóng · bỏ khỏi tháng</span><% } else if (item.current.shortfall > 0) { %> <span class="badge badge-danger">thiếu <%= formatMoney(item.current.shortfall) %>đ</span><% } else if (item.current.expected > 0) { %> <span class="badge bg-success">đủ</span><% } %></strong></div>
             <div class="kv"><span>Các tháng trước còn thiếu</span><strong><% if (!item.debts.length) { %>Không<% } else { %><%= item.debts.map((debt) => `${debt.month}: ${formatMoney(debt.shortfall)}đ`).join(' · ') %><% } %></strong></div>
             <div class="kv"><span>Tổng đã đóng cho đội</span><strong><%= formatMoney(item.totalPaid) %>đ</strong></div>
+            <% if (item.willLeave && item.refundEstimate) { %>
+              <div class="kv">
+                <span>Tiền thừa tháng <%= item.refundEstimate.previousMonth %> khi nghỉ</span>
+                <strong>
+                  <% if (item.refundEstimate.carryAvailable > 0) { %><span class="badge badge-teal">Cần hoàn lại <%= formatMoney(item.refundEstimate.carryAvailable) %>đ</span>
+                  <% } else if (item.refundEstimate.debtRemaining > 0) { %><span class="badge badge-danger">Sau bù tiền thừa vẫn thiếu <%= formatMoney(item.refundEstimate.debtRemaining) %>đ</span><% } %>
+                </strong>
+              </div>
+            <% } %>
           </div>
         <% } %>
       </div>
@@ -48,7 +62,8 @@
   <section class="card-lite p">
     <% if (preview.hasWarnings) { %><div class="alert-lite warn mb"><span>Người này còn khoản chưa thu ở trên. Bạn vẫn đưa ra khỏi nhóm được, số nợ vẫn hiện trong tháng tương ứng để thu sau.</span></div><% } else { %><div class="alert-lite info mb"><span>Không có khoản nào còn thiếu.</span></div><% } %>
     <form method="post" action="/groups/<%= preview.group.id %>/members/<%= preview.player.id %>/delete" class="flex gap">
-      <button class="btn btn-danger btn-lg" data-loading-text="Đang đưa ra..."><%- include('../partials/icon', { name: 'x' }) %> Đưa ra khỏi nhóm</button>
+      <input type="hidden" name="month" value="<%= preview.month %>">
+      <button class="btn btn-danger btn-lg" data-loading-text="Đang đưa ra..."><%- include('../partials/icon', { name: 'x' }) %> Đưa ra khỏi nhóm (từ <%= preview.month %>)</button>
       <a class="btn btn-lg" href="/groups/<%= preview.group.id %>">Quay lại</a>
     </form>
   </section>

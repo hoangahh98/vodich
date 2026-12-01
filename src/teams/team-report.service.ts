@@ -22,6 +22,8 @@ export interface TeamSnapshotForReport {
     playerId: bigint;
     memberType: string;
     typeLabel: string;
+    baseExpectedAmount?: number;
+    carryCredit?: number;
     expectedAmount: number;
     paidAmount: number;
     paymentStatus: string;
@@ -45,8 +47,10 @@ export interface TeamSnapshotForReport {
 export interface PersonTeamEntry {
   teamId: string;
   teamName: string;
-  /** Mức phí cố định của đội đó trong tháng. */
+  /** Mức phí cố định cần đóng thêm của đội đó trong tháng (đã trừ tiền thừa tháng trước nếu có). */
   expectedAmount: number;
+  baseExpectedAmount?: number;
+  carryCredit?: number;
   /** Tiền phí đã đóng (dòng phí tháng), y như trang đội. */
   paidAmount: number;
   paymentStatus: string;
@@ -125,6 +129,8 @@ export function aggregateTeamReports(month: string, snapshots: TeamSnapshotForRe
         teamId: String(snapshot.team.id),
         teamName: snapshot.team.name,
         expectedAmount: member.expectedAmount,
+        ...(member.baseExpectedAmount !== undefined ? { baseExpectedAmount: member.baseExpectedAmount } : {}),
+        ...(member.carryCredit ? { carryCredit: member.carryCredit } : {}),
         paidAmount: member.paidAmount,
         paymentStatus: member.paymentStatus,
       });

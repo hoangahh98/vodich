@@ -267,22 +267,49 @@
     sync();
   };
 
-  // Quỹ tháng đội bóng: gợi ý mức phí / người = (sân + khác - dư tháng trước) / số cố định,
+  // Quỹ tháng đội bóng: gợi ý mức phí / người = (sân + khác - quỹ chung mang sang) / số cố định,
   // làm tròn LÊN bội số 1.000đ. Giữ đúng công thức suggestMonthlyFee bên team-month-report.ts.
   const initTeamFeeSuggestion = () => {
     const box = document.querySelector('[data-team-fund]');
     if (!box) return;
     const label = box.querySelector('[data-fee-suggest]');
     const feeInput = box.querySelector('[name="monthlyFee"]');
+    const prevInput = box.querySelector('[name="previousBalance"]');
+    const prevLabel = box.querySelector('[data-prev-balance-label]');
+    const hintPerMember = box.querySelector('[data-prev-balance-hint-per-member]');
+    const hintShared = box.querySelector('[data-prev-balance-hint-shared]');
     const fixedCount = Number.parseInt(box.dataset.fixedCount || '0', 10) || 0;
+    const prevPerMember = Number(box.dataset.prevPerMember || '0') || 0;
+    const prevShared = Number(box.dataset.prevShared || '0') || 0;
+    const formatSignedMoney = (v) => Math.round(Number(v) || 0).toLocaleString('en-US');
+
     const suggestion = () => {
       if (fixedCount <= 0) return 0;
-      const need = ['courtCost', 'otherCost'].reduce((sum, name) => sum + parseMoneyValue(box.querySelector(`[name="${name}"]`)?.value), 0) - parseMoneyValue(box.querySelector('[name="previousBalance"]')?.value);
+      const need = ['courtCost', 'otherCost'].reduce((sum, name) => sum + parseMoneyValue(box.querySelector(`[name="${name}"]`)?.value), 0) - parseMoneyValue(prevInput?.value);
       return need <= 0 ? 0 : Math.ceil(need / fixedCount / 1000) * 1000;
     };
     const modeRadios = [...box.querySelectorAll('input[name="feeMode"]')];
+    const carryRadios = [...box.querySelectorAll('input[name="carryMode"]')];
     const fillButton = box.querySelector('[data-fill-fee-suggestion]');
     const isAuto = () => (modeRadios.length ? modeRadios.find((radio) => radio.checked)?.value !== 'MANUAL' : false);
+    const currentCarryMode = () => (carryRadios.find((radio) => radio.checked)?.value === 'SHARED' ? 'SHARED' : 'PER_MEMBER');
+
+    const syncCarryUI = (swapDefaultValue = false) => {
+      if (!carryRadios.length) return;
+      const perMember = currentCarryMode() === 'PER_MEMBER';
+      if (prevLabel) prevLabel.textContent = perMember ? 'Quỹ chung tháng trước mang sang' : 'Tiền sân còn lại tháng trước';
+      if (hintPerMember) hintPerMember.hidden = !perMember;
+      if (hintShared) hintShared.hidden = perMember;
+      if (swapDefaultValue && prevInput) {
+        const currentVal = parseMoneyValue(prevInput.value);
+        if (perMember && (currentVal === prevShared || prevInput.value.trim() === '')) {
+          prevInput.value = formatSignedMoney(prevPerMember);
+        } else if (!perMember && (currentVal === prevPerMember || prevInput.value.trim() === '')) {
+          prevInput.value = formatSignedMoney(prevShared);
+        }
+      }
+    };
+
     const sync = () => {
       if (label) label.textContent = `${formatMoneyValue(suggestion())}đ`;
       // Tự chia đều: ô phí chỉ hiện, không sửa được — server tính lại từ chi phí và số cố định.
@@ -296,9 +323,16 @@
     };
     ['courtCost', 'otherCost', 'previousBalance'].forEach((name) => box.querySelector(`[name="${name}"]`)?.addEventListener('input', sync));
     modeRadios.forEach((radio) => radio.addEventListener('change', sync));
+    carryRadios.forEach((radio) =>
+      radio.addEventListener('change', () => {
+        syncCarryUI(true);
+        sync();
+      }),
+    );
     fillButton?.addEventListener('click', () => {
       if (feeInput) feeInput.value = formatMoneyValue(suggestion());
     });
+    syncCarryUI(false);
     sync();
   };
 

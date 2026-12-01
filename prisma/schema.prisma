@@ -214,13 +214,14 @@ model TeamClub {
   updatedAt    DateTime @default(now()) @map("updated_at")
 
   ownerAdmin  AppUser?             @relation("TeamClubOwner", fields: [ownerAdminId], references: [id], onDelete: SetNull)
-  members     TeamMember[]
-  funds       TeamMonthFund[]
-  expenses     TeamExpense[]
+  members       TeamMember[]
+  funds         TeamMonthFund[]
+  expenses      TeamExpense[]
   permissions   TeamClubPermission[]
   playerAccess  PlayerTeamAccess[]
   groups        TeamClubGroup[]
   guestReceipts TeamGuestReceipt[]
+  settlements   TeamSurplusSettlement[]
 
   @@map("team_club")
 }
@@ -298,9 +299,10 @@ model TeamMember {
   notes      String?
   createdAt  DateTime @default(now()) @map("created_at")
 
-  team     TeamClub            @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  player   Player              @relation(fields: [playerId], references: [id], onDelete: Cascade)
-  payments TeamMemberPayment[]
+  team        TeamClub                @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  player      Player                  @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  payments    TeamMemberPayment[]
+  settlements TeamSurplusSettlement[]
 
   @@unique([teamId, playerId])
   @@map("team_member")
@@ -312,6 +314,8 @@ model TeamMonthFund {
   fundMonth       DateTime @map("fund_month") @db.Date
   // AUTO: mức phí tự chia đều theo số cố định của tháng; MANUAL: admin gõ tay. Xem team-month.service.ts.
   feeMode         String   @default("AUTO") @map("fee_mode") @db.VarChar(10)
+  // PER_MEMBER: chia tiền thừa tháng trước cho từng người (đánh tiếp cấn trừ, nghỉ thì hoàn tiền); SHARED: gộp chung trừ sân.
+  carryMode       String   @default("PER_MEMBER") @map("carry_mode") @db.VarChar(20)
   monthlyFee      Decimal  @default(0) @map("monthly_fee") @db.Decimal(14, 2)
   courtCost       Decimal  @default(0) @map("court_cost") @db.Decimal(14, 2)
   otherCost       Decimal  @default(0) @map("other_cost") @db.Decimal(14, 2)
@@ -330,6 +334,8 @@ model TeamMemberPayment {
   fundMonth     DateTime @map("fund_month") @db.Date
   // Loại thành viên TẠI THÁNG NÀY (ảnh chụp) — đổi loại/rời đội không sửa quá khứ.
   memberType    String?  @map("member_type") @db.VarChar(20)
+  // Tiền thừa từ tháng trước được cấn trừ vào tháng này cho người đánh tiếp (khi carry_mode = PER_MEMBER).
+  carryAmount   Decimal  @default(0) @map("carry_amount") @db.Decimal(14, 2)
   paidAmount    Decimal  @default(0) @map("paid_amount") @db.Decimal(14, 2)
   paymentStatus String   @default("UNPAID") @map("payment_status") @db.VarChar(40)
   notes         String?
@@ -338,6 +344,24 @@ model TeamMemberPayment {
 
   @@unique([memberId, fundMonth])
   @@map("team_member_payment")
+}
+
+// Hoàn tiền thừa tháng trước cho thành viên không đánh tiếp từ tháng `fund_month`.
+model TeamSurplusSettlement {
+  id             BigInt   @id @default(autoincrement())
+  teamId         BigInt   @map("team_id")
+  memberId       BigInt   @map("member_id")
+  fundMonth      DateTime @map("fund_month") @db.Date
+  refundedAmount Decimal  @default(0) @map("refunded_amount") @db.Decimal(14, 2)
+  refundedAt     DateTime @default(now()) @map("refunded_at")
+  notes          String?
+
+  team   TeamClub   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  member TeamMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([memberId, fundMonth])
+  @@index([teamId, fundMonth])
+  @@map("team_surplus_settlement")
 }
 
 model TeamExpense {

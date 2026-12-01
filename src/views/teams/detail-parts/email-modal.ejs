@@ -39,8 +39,9 @@ Mọi cập nhật mọi người có thể theo dõi tại đây nhé.</textare
         <textarea id="teamFundReportText" rows="18" readonly>Cập nhật quỹ nước - "<%= team.name %>"
 Tháng: <%= selectedMonth %>
 
-Tổng quỹ: <%= formatMoney(finance.totalFund) %>đ (cả đội phải đóng <%= formatMoney(finance.totalDue) %>đ + còn lại tháng trước <%= formatMoney(finance.previousBalance) %>đ<% if (finance.guestPaid) { %> + người chơi vãng lai đóng <%= formatMoney(finance.guestPaid) %>đ<% } %>)
-Còn lại: <%= formatMoney(finance.balance) %>đ
+Tổng quỹ: <%= formatMoney(finance.totalFund) %>đ (cả đội phải đóng <%= formatMoney(finance.totalDue) %>đ + còn lại tháng trước mang sang <%= formatMoney(finance.previousBalance) %>đ<% if (finance.guestPaid) { %> + người chơi vãng lai đóng <%= formatMoney(finance.guestPaid) %>đ<% } %>)
+Còn lại: <%= formatMoney(finance.balance) %>đ<% if (finance.carryMode === 'PER_MEMBER' && (finance.carryAppliedTotal > 0 || (typeof refunds !== 'undefined' && refunds.length))) { %>
+Mức phí chuẩn tháng: <%= formatMoney(finance.monthlyFee) %>đ/người (người đánh tiếp tự trừ tiền thừa tháng trước)<% } %>
 
 Chi tiết đã thu (tổng <%= formatMoney(finance.totalPaid) %>đ):
 - Cố định: <%= formatMoney(finance.fixedPaid) %>đ (<%= reportPaidFixed.length %>/<%= finance.fixedCount %> người đã đóng)
@@ -54,8 +55,12 @@ Chi tiết đã chi (tổng <%= formatMoney(finance.totalSpent) %>đ):
 <% }) %>
 Thành viên còn thiếu quỹ (tổng còn thiếu <%= formatMoney(finance.totalMissing) %>đ):
 <% if (!missingFixedMembers.length) { %>- Không có
-<% } else { %><% missingFixedMembers.forEach((member) => { %>- <%= member.player.displayName %>: thiếu <%= formatMoney(member.expectedAmount - member.paidAmount) %>đ
-<% }) %><% } %>
+<% } else { %><% missingFixedMembers.forEach((member) => { %>- <%= member.player.displayName %>: thiếu <%= formatMoney(member.expectedAmount - member.paidAmount) %>đ<% if (member.carryCredit > 0) { %> (phí <%= formatMoney(member.baseExpectedAmount) %>đ - dư <%= member.carryDetail ? member.carryDetail.previousMonth : 'tháng trước' %> <%= formatMoney(member.carryCredit) %>đ)<% } %>
+<% }) %><% } %><% if (typeof refunds !== 'undefined' && refunds.length) { %>
+Hoàn tiền thừa tháng trước (người không đánh tiếp):
+<% refunds.forEach((item) => { %><% if (item.refundDue > 0) { %>- <%= item.displayName %>: hoàn <%= formatMoney(item.refundDue) %>đ (<%= item.settled ? 'Đã trả' : 'Chờ trả' %>)
+<% } else if (item.debtRemaining > 0) { %>- <%= item.displayName %>: còn nợ <%= item.previousMonth %> <%= formatMoney(item.debtRemaining) %>đ (sau bù tiền thừa)
+<% } %><% }) %><% } %>
 Link theo dõi:
 <%= teamReportLink %></textarea>
         <div class="mt text-right"><button class="btn btn-primary" type="button" data-copy-target="teamFundReportText"><%- include("../../partials/icon", { name: "copy" }) %> Copy báo quỹ</button></div>

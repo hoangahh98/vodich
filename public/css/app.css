@@ -644,6 +644,7 @@ tbody tr:hover { background: rgba(20, 22, 28, .025); }
 .member-table:last-child { border-radius: 0 0 var(--radius) var(--radius); }
 .member-table .paid-of { justify-content: flex-end; }
 .member-table .paid-of input, .member-table input.money-input { width: 120px; }
+.carry-note { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; line-height: 1.4; }
 .member-table .check-col { width: 46px; }
 .member-table select { min-width: 0; }
 .member-table .nowrap { white-space: nowrap; }

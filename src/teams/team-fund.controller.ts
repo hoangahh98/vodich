@@ -32,6 +32,21 @@ export class TeamFundController {
     return res.redirect(`/teams/${id}/income?month=${month}`);
   }
 
+  @Post('/teams/:id/surplus-refunds')
+  async settleSurplusRefund(@Req() req: Request, @Res() res: Response, @Param('id') id: string, @Body() body: Record<string, string>) {
+    const teamId = parseBigId(id);
+    if (!teamId) return notFound(res);
+    if (!(await this.teams.canManage(req.session.user!, teamId))) return forbidden(res);
+    const month = body.month || currentMonth();
+    try {
+      req.session.flash = await this.teams.settleSurplusRefund(teamId, month, body);
+    } catch (error) {
+      req.session.flash = error instanceof Error ? error.message : 'Không cập nhật được trạng thái hoàn tiền';
+    }
+    this.matchGateway.emitTeamUpdated(id, 'payments');
+    return res.redirect(`/teams/${id}/income?month=${month}#surplus-refunds`);
+  }
+
   @Post('/teams/:id/guest-receipts')
   async addGuestReceipt(@Req() req: Request, @Res() res: Response, @Param('id') id: string, @Body() body: Record<string, string>) {
     const teamId = parseBigId(id);

@@ -16,7 +16,8 @@
 // stale-while-revalidate nên lần mở đầu sau khi deploy vẫn dùng JS cũ, mà khung vòng quay mới
 // (data-spin-wheel) thì bản spin-draw.js cũ không hiểu. Đổi tên cache là `activate` quét sạch.
 // v8 (11/2026): hỗ trợ chọn bốc thăm Tứ kết/Bán kết linh hoạt, cải tiến click card knockout.
-const CACHE = 'vodich-static-v8';
+// v9 (12/2026): form-controls + app.css hỗ trợ chia tiền thừa tháng trước theo từng người.
+const CACHE = 'vodich-static-v9';
 
 // Nạp sẵn ngay khi cài để lần mở đầu tiên từ màn hình chính đã có giao diện.
 const PRECACHE = [

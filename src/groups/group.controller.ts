@@ -62,19 +62,20 @@ export class GroupController {
     const gid = parseBigId(groupId);
     const pid = parseBigId(playerId);
     if (!gid || !pid) return notFound(res);
-    const preview = await this.groups.removalPreview(user, gid, pid, currentMonth());
+    const month = startMonth(req.query.month);
+    const preview = await this.groups.removalPreview(user, gid, pid, month);
     if (!preview) return notFound(res, 'Không tìm thấy nhóm hoặc thành viên');
-    return render(res, 'groups/remove-member', { preview });
+    return render(res, 'groups/remove-member', { preview, minMonth: currentMonth() });
   }
 
   @Post('/groups/:groupId/members/:playerId/delete')
-  async removeMember(@Req() req: Request, @Res() res: Response, @Param('groupId') groupId: string, @Param('playerId') playerId: string) {
+  async removeMember(@Req() req: Request, @Res() res: Response, @Param('groupId') groupId: string, @Param('playerId') playerId: string, @Body('month') bodyMonth?: string) {
     const user = requireAnyFeature(req, res, this.auth, ['TOURNAMENTS', 'TEAMS']);
     if (!user) return;
     const gid = parseBigId(groupId);
     const pid = parseBigId(playerId);
     if (!gid || !pid) return notFound(res);
-    await this.groups.removeMember(user, gid, pid, currentMonth());
+    await this.groups.removeMember(user, gid, pid, startMonth(bodyMonth));
     return res.redirect(`/groups/${groupId}`);
   }
 

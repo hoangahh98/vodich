@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { CarryMode, normalizeCarryMode } from '../common/enums';
 import { parseMoney } from '../common/money';
 import { parseBigId } from '../common/controller-utils';
 import { PrismaService } from '../prisma.service';
@@ -9,6 +10,7 @@ import { cleanText, hasMoneyValue, monthDate, normalizeMemberType } from './team
 // Dữ liệu thô từ form (mọi ô đều có thể vắng mặt), parseMoney tự quy về 0.
 export type TeamFundForm = {
   feeMode?: string;
+  carryMode?: string;
   monthlyFee?: string;
   courtCost?: string;
   otherCost?: string;
@@ -31,11 +33,22 @@ export class TeamFundService {
   async setFund(teamId: bigint, month: string, input: TeamFundForm) {
     const fundMonth = monthDate(month);
     const feeMode = input.feeMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
-    const resolvedPreviousBalance = hasMoneyValue(input.previousBalance)
-      ? parseMoney(input.previousBalance)
-      : await this.detail.previousMonthBalance(teamId, fundMonth);
+    const carryMode: CarryMode = input.carryMode
+      ? normalizeCarryMode(input.carryMode, 'PER_MEMBER')
+      : typeof (this.detail as { resolveCarryPlanForMonth?: unknown }).resolveCarryPlanForMonth === 'function'
+        ? 'PER_MEMBER'
+        : 'SHARED';
+    let resolvedPreviousBalance: number;
+    if (hasMoneyValue(input.previousBalance)) {
+      resolvedPreviousBalance = parseMoney(input.previousBalance);
+    } else if (typeof (this.detail as { resolveCarryPlanForMonth?: unknown }).resolveCarryPlanForMonth === 'function') {
+      resolvedPreviousBalance = (await this.detail.resolveCarryPlanForMonth(teamId, fundMonth, carryMode)).nextPreviousCommonBalance;
+    } else {
+      resolvedPreviousBalance = await this.detail.previousMonthBalance(teamId, fundMonth);
+    }
     const values = {
       feeMode,
+      carryMode,
       monthlyFee: feeMode === 'MANUAL' ? parseMoney(input.monthlyFee) : 0,
       courtCost: parseMoney(input.courtCost),
       otherCost: parseMoney(input.otherCost),
@@ -53,25 +66,42 @@ export class TeamFundService {
 
   /**
    * Lưu số ĐÃ THU của từng thành viên cố định trong tháng. Không có ô tích: trạng thái ghi xuống DB
-   * (để báo cáo/khách xem) suy từ đã thu ≥ mức phí của tháng.
+   * (để báo cáo/khách xem) suy từ đã thu ≥ mức cần đóng thêm (đã trừ tiền thừa tháng trước nếu có).
    */
   async updatePayments(teamId: bigint, month: string, body: Record<string, string>) {
     const fundMonth = monthDate(month);
-    // Nút "Tất cả đã đóng": mọi ô gửi lên được nâng lên đủ mức phí tháng (ai đã đóng hơn thì giữ).
-    // Chốt tháng TRƯỚC khi đọc mức phí, vì tháng chưa chốt thì chưa có dòng quỹ để lấy phí.
+    // Nút "Tất cả đã đóng": mọi ô gửi lên được nâng lên đủ mức cần đóng của từng người (ai đóng hơn thì giữ).
+    // Chốt tháng TRƯỚC khi đọc mức phí & tiền thừa mang sang, vì tháng chưa chốt chưa có dòng quỹ.
     const markAllPaid = body.markAllPaid === '1';
     if (markAllPaid) await this.months.ensureMonth(teamId, month);
     const fund = await this.prisma.teamMonthFund.findUnique({ where: { teamId_fundMonth: { teamId, fundMonth } } });
     const fee = Number(fund?.monthlyFee || 0);
-    const statusFor = (amount: number) => (amount > 0 && amount >= fee ? 'PAID' : 'UNPAID');
-    const amountFor = (raw: string) => (markAllPaid ? Math.max(parseMoney(raw), fee) : parseMoney(raw));
+    const isPerMember = (fund as { carryMode?: string } | null)?.carryMode === 'PER_MEMBER';
     const memberIds = Object.keys(body)
       .filter((key) => key.startsWith('amount_'))
       .map((key) => BigInt(key.replace('amount_', '')));
-    const validMembers = await this.prisma.teamMember.findMany({
-      where: { teamId, id: { in: memberIds } },
-      select: { id: true, active: true, leftMonth: true },
-    });
+    const [validMembers, existingPayments] = await Promise.all([
+      this.prisma.teamMember.findMany({
+        where: { teamId, id: { in: memberIds } },
+        select: { id: true, active: true, leftMonth: true },
+      }),
+      isPerMember && typeof this.prisma.teamMemberPayment?.findMany === 'function'
+        ? this.prisma.teamMemberPayment.findMany({
+            where: { fundMonth, memberId: { in: memberIds } },
+            select: { memberId: true, carryAmount: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const carryByMemberId = new Map<string, number>(
+      existingPayments.map((p): [string, number] => [p.memberId.toString(), Math.max(0, Number((p as { carryAmount?: unknown }).carryAmount || 0))]),
+    );
+    const expectedForMember = (memberId: bigint) => Math.max(0, fee - (carryByMemberId.get(memberId.toString()) || 0));
+    const statusFor = (memberId: bigint, amount: number) => {
+      const carry = carryByMemberId.get(memberId.toString()) || 0;
+      const need = expectedForMember(memberId);
+      return (need === 0 && carry > 0) || (amount > 0 && amount >= need) ? 'PAID' : 'UNPAID';
+    };
+    const amountFor = (memberId: bigint, raw: string) => (markAllPaid ? Math.max(parseMoney(raw), expectedForMember(memberId)) : parseMoney(raw));
     const validMemberIds = new Set(validMembers.map((member) => member.id.toString()));
     // Người đã rời đội chỉ còn dòng ở tháng rời (hoặc sau) vì lúc rời đã đóng tiền. Sửa về 0đ (hoàn
     // tiền) là coi như chưa đóng → bỏ hẳn khỏi tháng để phí chia lại, giống lúc rời mà chưa đóng.
@@ -82,7 +112,11 @@ export class TeamFundService {
         .map((member) => member.id.toString()),
     );
     const dropIds = Object.entries(body)
-      .filter(([key, amount]) => key.startsWith('amount_') && leftThisMonth.has(key.replace('amount_', '')) && amountFor(amount) <= 0)
+      .filter(([key, amount]) => {
+        if (!key.startsWith('amount_')) return false;
+        const rawId = key.replace('amount_', '');
+        return leftThisMonth.has(rawId) && amountFor(BigInt(rawId), amount) <= 0;
+      })
       .map(([key]) => BigInt(key.replace('amount_', '')));
     const dropSet = new Set(dropIds.map(String));
     const updates = Object.entries(body)
@@ -90,6 +124,8 @@ export class TeamFundService {
       .filter(([key]) => validMemberIds.has(key.replace('amount_', '')) && !dropSet.has(key.replace('amount_', '')))
       .flatMap(([key, amount]) => {
         const memberId = BigInt(key.replace('amount_', ''));
+        const paidAmount = amountFor(memberId, amount);
+        const paymentStatus = statusFor(memberId, paidAmount);
         const memberType = body[`memberType_${memberId}`];
         // Đổi loại ở bảng phí: ghi vào ảnh chụp của THÁNG NÀY và làm loại mặc định cho các tháng sau
         // (cột trên team_member); tháng cũ đã chụp riêng nên không đổi.
@@ -98,8 +134,8 @@ export class TeamFundService {
           ...(memberType ? [this.prisma.teamMember.update({ where: { id: memberId }, data: { memberType: normalizeMemberType(memberType) } })] : []),
           this.prisma.teamMemberPayment.upsert({
             where: { memberId_fundMonth: { memberId, fundMonth } },
-            update: { ...snapshot, paidAmount: amountFor(amount), paymentStatus: statusFor(amountFor(amount)) },
-            create: { memberId, fundMonth, ...snapshot, paidAmount: amountFor(amount), paymentStatus: statusFor(amountFor(amount)) },
+            update: { ...snapshot, paidAmount, paymentStatus },
+            create: { memberId, fundMonth, ...snapshot, paidAmount, paymentStatus },
           }),
         ];
       });
@@ -107,6 +143,50 @@ export class TeamFundService {
     if (dropIds.length) await this.prisma.teamMemberPayment.deleteMany({ where: { fundMonth, memberId: { in: dropIds } } });
     await this.months.ensureMonth(teamId, month);
     return result;
+  }
+
+  /**
+   * Đánh dấu hoàn tiền thừa tháng trước cho thành viên không đánh tiếp ở tháng `month`
+   * (action = 'settle' | 'unsettle' | 'settleAll'). Số tiền hoàn luôn tính lại từ server.
+   */
+  async settleSurplusRefund(teamId: bigint, month: string, body: Record<string, string | undefined>): Promise<string> {
+    const fundMonth = monthDate(month);
+    const action = body.action === 'unsettle' ? 'unsettle' : body.action === 'settleAll' ? 'settleAll' : 'settle';
+
+    if (action === 'unsettle') {
+      const memberId = parseBigId(body.memberId);
+      if (!memberId) throw new Error('Thiếu thông tin thành viên');
+      await this.prisma.teamSurplusSettlement.deleteMany({ where: { teamId, memberId, fundMonth } });
+      return 'Đã bỏ đánh dấu hoàn tiền';
+    }
+
+    const plan = await this.detail.resolveCarryPlanForMonth(teamId, fundMonth, 'PER_MEMBER');
+    if (action === 'settleAll') {
+      const targets = plan.refunds.filter((r) => r.refundDue > 0 && (!r.settled || r.mismatch));
+      if (!targets.length) return 'Không có khoản hoàn tiền nào cần xác nhận thêm';
+      const now = new Date();
+      await this.prisma.$transaction(
+        targets.map((r) =>
+          this.prisma.teamSurplusSettlement.upsert({
+            where: { memberId_fundMonth: { memberId: r.memberId, fundMonth } },
+            update: { refundedAmount: r.refundDue, refundedAt: now, notes: cleanText(body.notes) },
+            create: { teamId, memberId: r.memberId, fundMonth, refundedAmount: r.refundDue, refundedAt: now, notes: cleanText(body.notes) },
+          }),
+        ),
+      );
+      return `Đã đánh dấu hoàn tiền cho ${targets.length} thành viên`;
+    }
+
+    const memberId = parseBigId(body.memberId);
+    if (!memberId) throw new Error('Thiếu thông tin thành viên');
+    const target = plan.refunds.find((r) => r.memberId === memberId);
+    if (!target || target.refundDue <= 0) throw new Error('Thành viên này không có tiền thừa cần hoàn');
+    await this.prisma.teamSurplusSettlement.upsert({
+      where: { memberId_fundMonth: { memberId, fundMonth } },
+      update: { refundedAmount: target.refundDue, refundedAt: new Date(), notes: cleanText(body.notes) },
+      create: { teamId, memberId, fundMonth, refundedAmount: target.refundDue, refundedAt: new Date(), notes: cleanText(body.notes) },
+    });
+    return `Đã đánh dấu hoàn ${target.refundDue.toLocaleString('en-US')}đ cho ${target.displayName}`;
   }
 
   /** Ghi một buổi vãng lai: chọn người trong danh sách chung hoặc gõ tên; ngày chơi; số tiền. */

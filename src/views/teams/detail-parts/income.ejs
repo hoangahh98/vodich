@@ -1,21 +1,42 @@
 <% if (section === 'income') { %>
-  <% const fixedMembers = members.filter((member) => member.memberType === 'FIXED'); const receipts = typeof guestReceipts !== 'undefined' ? guestReceipts : []; const isIncomeAdmin = currentUser.role === 'ADMIN'; %>
+  <% const fixedMembers = members.filter((member) => member.memberType === 'FIXED'); const receipts = typeof guestReceipts !== 'undefined' ? guestReceipts : []; const incomeRefunds = typeof refunds !== 'undefined' ? refunds : []; const isIncomeAdmin = currentUser.role === 'ADMIN'; %>
   <section class="card-lite p mb">
     <div class="section-heading">
-      <div><span class="feature-icon"><%- include('../../partials/icon', { name: 'coin' }) %></span><h2 class="section-title">Khoản thu</h2><p class="muted">Tháng <%= selectedMonth %>. Thành viên cố định đóng theo mức phí tháng; người vãng lai ghi từng buổi.<% if (typeof fundPreview !== 'undefined' && fundPreview) { %> Tháng này chưa chốt quỹ, mức phí là tạm tính.<% } %></p></div>
-      <span class="badge badge-dark">Đã thu <%= formatMoney(finance.totalPaid) %>đ</span>
+      <div><span class="feature-icon"><%- include('../../partials/icon', { name: 'coin' }) %></span><h2 class="section-title">Khoản thu</h2><p class="muted">Tháng <%= selectedMonth %>. Thành viên cố định đóng theo mức phí tháng<% if (finance.carryAppliedTotal > 0) { %> (tự trừ tiền thừa tháng trước)<% } %>; người vãng lai ghi từng buổi.<% if (typeof fundPreview !== 'undefined' && fundPreview) { %> Tháng này chưa chốt quỹ, mức phí là tạm tính.<% } %></p></div>
+      <div class="flex gap center wrap">
+        <% if (finance.refundPendingCount > 0) { %><a class="badge badge-warn" href="#surplus-refunds">Chờ hoàn <%= finance.refundPendingCount %> người nghỉ (<%= formatMoney(finance.refundPendingTotal) %>đ)</a><% } %>
+        <span class="badge badge-dark">Đã thu <%= formatMoney(finance.totalPaid) %>đ</span>
+      </div>
     </div>
   </section>
 
   <section class="card-lite mb">
-    <div class="card-hdr green"><span><%- include('../../partials/icon', { name: 'users' }) %> Cố định</span><span class="badge badge-dark"><%= fixedMembers.length %> người · <%= formatMoney(finance.monthlyFee) %>đ/người</span></div>
+    <div class="card-hdr green"><span><%- include('../../partials/icon', { name: 'users' }) %> Cố định</span><span class="badge badge-dark"><%= fixedMembers.length %> người · <%= formatMoney(finance.monthlyFee) %>đ/người<% if (finance.carryAppliedTotal > 0) { %> · Cần đóng <%= formatMoney(finance.totalDue) %>đ<% } %></span></div>
     <% if (isIncomeAdmin) { %>
       <form method="post" action="/teams/<%= team.id %>/payments">
         <input type="hidden" name="month" value="<%= selectedMonth %>">
-        <div class="table-wrap member-table"><table class="member-list"><thead><tr><th>Tên</th><th class="text-right">Đã thu / mức phí</th></tr></thead><tbody>
-          <% fixedMembers.forEach((member) => { %>
+        <div class="table-wrap member-table"><table class="member-list"><thead><tr><th>Tên</th><th class="text-right">Đã thu / cần đóng</th></tr></thead><tbody>
+          <% fixedMembers.forEach((member) => { const d = member.carryDetail; %>
             <tr class="<%= member.paymentStatus === 'PAID' ? 'sufficient-row' : 'insufficient-row' %>">
-              <td><strong><%= member.player.displayName %></strong><% if (!member.active) { %> <span class="badge badge-warn">Đã rời đội</span><% } %></td>
+              <td>
+                <strong><%= member.player.displayName %></strong><% if (!member.active) { %> <span class="badge badge-warn">Đã rời đội</span><% } %>
+                <% if (member.carryCredit > 0 || member.prevDebtRemaining > 0 || (d && d.alreadyRefunded > 0)) { %>
+                  <div class="muted small carry-note">
+                    <% if (member.carryCredit > 0) { %>
+                      Phí <%= formatMoney(member.baseExpectedAmount) %>đ · <span class="badge badge-teal">Dư <%= d ? d.previousMonth : 'tháng trước' %>: -<%= formatMoney(member.carryCredit) %>đ</span>
+                      <% if (d && d.personalDelta > 0) { %> <span>(gồm +<%= formatMoney(d.personalDelta) %>đ đóng dư)</span><% } %>
+                      <% if (d && d.debtCovered > 0) { %> <span>(đã trừ thiếu <%= formatMoney(d.debtCovered) %>đ)</span><% } %>
+                      <% if (member.unusedCarry > 0) { %> <span class="badge badge-violet">Bảo lưu sang tháng sau: <%= formatMoney(member.unusedCarry) %>đ</span><% } %>
+                    <% } %>
+                    <% if (member.prevDebtRemaining > 0) { %>
+                      <span class="badge badge-danger">Còn thiếu <%= d ? d.previousMonth : 'tháng trước' %>: <%= formatMoney(member.prevDebtRemaining) %>đ</span>
+                    <% } %>
+                    <% if (d && d.alreadyRefunded > 0) { %>
+                      <span class="badge badge-warn">Đã hoàn <%= formatMoney(d.alreadyRefunded) %>đ trước khi quay lại</span>
+                    <% } %>
+                  </div>
+                <% } %>
+              </td>
               <td class="text-right paid-cell"><div class="paid-of"><input class="money-input" name="amount_<%= member.id %>" value="<%= member.paidAmount ? formatMoney(member.paidAmount) : '' %>" placeholder="0" aria-label="Đã thu của <%= member.player.displayName %>"><span class="paid-of-fee">/ <%= formatMoney(member.expectedAmount) %>đ</span></div></td>
             </tr>
           <% }) %>
@@ -24,14 +45,89 @@
         <% if (fixedMembers.length) { %><div class="card-foot"><button class="btn btn-outline" name="markAllPaid" value="1" data-loading-text="Đang ghi..."><%- include('../../partials/icon', { name: 'check' }) %> Tất cả đã đóng</button><button class="btn btn-primary" data-loading-text="Đang lưu..."><%- include('../../partials/icon', { name: 'save' }) %> Lưu thu cố định (<%= fixedMembers.length %> người)</button></div><% } %>
       </form>
     <% } else { %>
-      <div class="table-wrap member-table"><table class="member-list"><thead><tr><th>Tên</th><th class="text-right">Đã thu / mức phí</th></tr></thead><tbody>
-        <% fixedMembers.forEach((member) => { %>
-          <tr class="<%= member.paymentStatus === 'PAID' ? 'sufficient-row' : 'insufficient-row' %>"><td><strong><%= member.player.displayName %></strong></td><td class="text-right paid-cell"><strong><%= formatMoney(member.paidAmount) %></strong><span class="muted"> / <%= formatMoney(member.expectedAmount) %>đ</span></td></tr>
+      <div class="table-wrap member-table"><table class="member-list"><thead><tr><th>Tên</th><th class="text-right">Đã thu / cần đóng</th></tr></thead><tbody>
+        <% fixedMembers.forEach((member) => { const d = member.carryDetail; %>
+          <tr class="<%= member.paymentStatus === 'PAID' ? 'sufficient-row' : 'insufficient-row' %>">
+            <td>
+              <strong><%= member.player.displayName %></strong>
+              <% if (member.carryCredit > 0 || member.prevDebtRemaining > 0) { %>
+                <div class="muted small carry-note">
+                  <% if (member.carryCredit > 0) { %>Phí <%= formatMoney(member.baseExpectedAmount) %>đ · <span class="badge badge-teal">Dư <%= d ? d.previousMonth : 'tháng trước' %>: -<%= formatMoney(member.carryCredit) %>đ</span><% } %>
+                  <% if (member.prevDebtRemaining > 0) { %> <span class="badge badge-danger">Còn thiếu <%= d ? d.previousMonth : 'tháng trước' %>: <%= formatMoney(member.prevDebtRemaining) %>đ</span><% } %>
+                </div>
+              <% } %>
+            </td>
+            <td class="text-right paid-cell"><strong><%= formatMoney(member.paidAmount) %></strong><span class="muted"> / <%= formatMoney(member.expectedAmount) %>đ</span><% if (member.expectedAmount === 0 && member.carryCredit > 0) { %> <span class="badge bg-success">Đủ từ dư tháng trước</span><% } %></td>
+          </tr>
         <% }) %>
         <% if (!fixedMembers.length) { %><tr><td colspan="2" class="muted text-center">Chưa có thành viên cố định.</td></tr><% } %>
       </tbody></table></div>
     <% } %>
   </section>
+
+  <% if (incomeRefunds.length) { %>
+    <section class="card-lite mb" id="surplus-refunds">
+      <div class="card-hdr warn">
+        <span><%- include('../../partials/icon', { name: 'wallet' }) %> Hoàn tiền thừa tháng <%= typeof settlement !== 'undefined' && settlement?.previousMonthKey ? settlement.previousMonthKey : '' %> (Người nghỉ)</span>
+        <span class="badge badge-dark"><%= incomeRefunds.length %> người · Hoàn <%= formatMoney(finance.refundTotal) %>đ</span>
+      </div>
+      <div class="table-wrap member-table"><table class="member-list"><thead><tr><th>Thành viên</th><th class="text-right">Hoàn trả</th><% if (isIncomeAdmin) { %><th class="text-right">Trạng thái</th><% } %></tr></thead><tbody>
+        <% incomeRefunds.forEach((item) => { %>
+          <tr class="<%= item.settled && !item.mismatch ? 'sufficient-row' : (item.refundDue > 0 ? 'insufficient-row' : '') %>">
+            <td>
+              <strong><%= item.displayName %></strong>
+              <% if (item.mismatch) { %> <span class="badge badge-danger">Lệch số (đã trả <%= formatMoney(item.settledAmount) %>đ)</span>
+              <% } else if (item.settled) { %> <span class="badge bg-success">Đã trả</span>
+              <% } else if (item.refundDue > 0) { %> <span class="badge badge-warn">Chờ trả</span>
+              <% } else if (item.debtRemaining > 0) { %> <span class="badge badge-danger">Còn nợ tháng trước</span><% } %>
+              <div class="muted small">
+                Chia thừa <%= item.previousMonth %>: <%= formatMoney(item.surplusShare) %>đ<% if (item.unusedCarry > 0) { %> + bảo lưu <%= formatMoney(item.unusedCarry) %>đ<% } %>
+                <% if (item.personalDelta > 0) { %> + đóng dư <%= formatMoney(item.personalDelta) %>đ<% } %>
+                <% if (item.debtCovered > 0 && item.debtRemaining === 0) { %> − thiếu <%= item.previousMonth %> <%= formatMoney(item.debtCovered) %>đ<% } %>
+                <% if (item.debtRemaining > 0) { %> · đã bù nợ <%= item.previousMonth %>, vẫn thiếu <strong><%= formatMoney(item.debtRemaining) %>đ</strong><% } %>
+                <% if (item.settledAt) { %> · <%= new Date(item.settledAt).toLocaleDateString('vi-VN') %><% } %>
+              </div>
+            </td>
+            <td class="text-right paid-cell nowrap">
+              <% if (item.refundDue > 0) { %><strong><%= formatMoney(item.refundDue) %>đ</strong><% } else { %><strong class="text-danger">-<%= formatMoney(item.debtRemaining) %>đ</strong><% } %>
+            </td>
+            <% if (isIncomeAdmin) { %>
+              <td class="text-right row-action nowrap">
+                <% if (item.refundDue > 0 && (!item.settled || item.mismatch)) { %>
+                  <form method="post" action="/teams/<%= team.id %>/surplus-refunds" class="inline-form">
+                    <input type="hidden" name="month" value="<%= selectedMonth %>">
+                    <input type="hidden" name="memberId" value="<%= item.memberId %>">
+                    <input type="hidden" name="action" value="settle">
+                    <button class="btn btn-sm btn-success" data-loading-text="..."><%- include('../../partials/icon', { name: 'check' }) %> <%= item.mismatch ? 'Cập nhật' : 'Đã trả' %></button>
+                  </form>
+                <% } %>
+                <% if (item.settled) { %>
+                  <form method="post" action="/teams/<%= team.id %>/surplus-refunds" class="inline-form">
+                    <input type="hidden" name="month" value="<%= selectedMonth %>">
+                    <input type="hidden" name="memberId" value="<%= item.memberId %>">
+                    <input type="hidden" name="action" value="unsettle">
+                    <button class="btn btn-sm" data-loading-text="...">Hoàn tác</button>
+                  </form>
+                <% } %>
+              </td>
+            <% } %>
+          </tr>
+        <% }) %>
+      </tbody></table></div>
+      <% if (isIncomeAdmin && (finance.refundTotal > 0)) { %>
+        <div class="card-foot">
+          <span class="muted">Đã trả <%= formatMoney(finance.refundSettledTotal) %>đ · Chờ trả <strong><%= formatMoney(finance.refundPendingTotal) %>đ</strong></span>
+          <% if (finance.refundPendingCount > 0) { %>
+            <form method="post" action="/teams/<%= team.id %>/surplus-refunds" class="inline-form" data-confirm="Đánh dấu đã hoàn đủ tiền thừa cho <%= finance.refundPendingCount %> thành viên nghỉ?">
+              <input type="hidden" name="month" value="<%= selectedMonth %>">
+              <input type="hidden" name="action" value="settleAll">
+              <button class="btn btn-sm btn-success" data-loading-text="Đang lưu..."><%- include('../../partials/icon', { name: 'check' }) %> Tất cả đã trả (<%= finance.refundPendingCount %>)</button>
+            </form>
+          <% } %>
+        </div>
+      <% } %>
+    </section>
+  <% } %>
 
   <section class="card-lite">
     <div class="card-hdr blue"><span><%- include('../../partials/icon', { name: 'user' }) %> Vãng lai</span><span class="badge badge-dark"><%= receipts.length %> buổi · <%= formatMoney(finance.guestPaid) %>đ</span></div>

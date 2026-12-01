@@ -32,7 +32,7 @@
           <td><strong><%= person.name %></strong></td>
           <% teams.forEach((team) => { const entry = person.teams.find((item) => item.teamId === team.teamId); %>
             <% if (entry) { const paid = entry.paymentStatus === 'PAID'; %>
-              <td class="text-center nowrap" data-amount="<%= formatMoney(entry.expectedAmount) %>đ" data-paid="<%= paid ? '1' : '0' %>"><%= formatMoney(entry.expectedAmount) %>đ <span class="badge <%= paid ? 'bg-success' : 'bg-danger' %>" title="<%= paid ? 'Đã đóng' : 'Chưa đóng' %>"><%- include('../partials/icon', { name: paid ? 'check' : 'x' }) %></span></td>
+              <td class="text-center nowrap" data-amount="<%= formatMoney(entry.expectedAmount) %>đ" data-paid="<%= paid ? '1' : '0' %>"<% if (entry.carryCredit) { %> title="Phí <%= formatMoney(entry.baseExpectedAmount || (entry.expectedAmount + entry.carryCredit)) %>đ − dư tháng trước <%= formatMoney(entry.carryCredit) %>đ"<% } %>><%= formatMoney(entry.expectedAmount) %>đ <span class="badge <%= paid ? 'bg-success' : 'bg-danger' %>" title="<%= paid ? 'Đã đóng' : 'Chưa đóng' %>"><%- include('../partials/icon', { name: paid ? 'check' : 'x' }) %></span><% if (entry.carryCredit) { %><br><small class="muted">(đã trừ dư <%= formatMoney(entry.carryCredit) %>đ)</small><% } %></td>
             <% } else { %>
               <td class="text-center" data-amount=""></td>
             <% } %>
