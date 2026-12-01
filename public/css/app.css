@@ -645,6 +645,10 @@ tbody tr:hover { background: rgba(20, 22, 28, .025); }
 .member-table .paid-of { justify-content: flex-end; }
 .member-table .paid-of input, .member-table input.money-input { width: 120px; }
 .carry-note { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; line-height: 1.4; }
+.team-fee-bar { padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--paper); display: grid; gap: 8px; }
+.team-fee-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.team-fee-row label { margin: 0; font-weight: 700; }
+.team-fee-row input.money-input { width: 140px; min-height: 38px; height: 38px; }
 .member-table .check-col { width: 46px; }
 .member-table select { min-width: 0; }
 .member-table .nowrap { white-space: nowrap; }

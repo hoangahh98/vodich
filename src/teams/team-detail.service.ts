@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { CarryMode } from '../common/enums';
 import { AVAILABLE_ADMINS_ORDER, availableAdminsWhere } from '../common/admin-scope';
 import { PrismaService } from '../prisma.service';
-import { TeamMonthReportBuilder, suggestMonthlyFee, TeamMemberWithPayment } from './team-month-report';
+import { TeamMonthReportBuilder, suggestMonthlyFeeForMode, TeamMemberWithPayment } from './team-month-report';
 import {
   computeMonthOperatingResult,
   computeNextMonthCarryPlan,
@@ -43,8 +43,6 @@ export class TeamDetailService {
     const fundPreview = !storedFund;
     const carryMode: CarryMode = storedFund ? ((storedFund as { carryMode?: string }).carryMode === 'SHARED' ? 'SHARED' : 'PER_MEMBER') : 'PER_MEMBER';
     const settlement = await this.resolveCarryPlanForMonth(id, fundMonth, carryMode, members);
-    const perMemberSettlement =
-      carryMode === 'PER_MEMBER' ? settlement : await this.resolveCarryPlanForMonth(id, fundMonth, 'PER_MEMBER', members);
     const fund = storedFund ?? (await this.previewFund(id, fundMonth, settlement.nextPreviousCommonBalance, members, carryMode));
     const report = this.monthReportBuilder.build({ members, players, fund, expenses, previousMonthBalance, guestReceipts, settlement });
     return {
@@ -61,8 +59,6 @@ export class TeamDetailService {
       finance: report.finance,
       refunds: report.refunds,
       settlement,
-      previousSharedBalance: previousMonthBalance,
-      previousPerMemberBalance: perMemberSettlement.nextPreviousCommonBalance,
       emailList: report.emailList,
     };
   }
@@ -131,7 +127,7 @@ export class TeamDetailService {
       fundMonth,
       feeMode: 'AUTO',
       carryMode,
-      monthlyFee: suggestMonthlyFee(courtCost, 0, previousBalance, fixedCount),
+      monthlyFee: suggestMonthlyFeeForMode(carryMode, courtCost, 0, previousBalance, fixedCount),
       courtCost,
       otherCost: 0,
       previousBalance,
@@ -243,7 +239,7 @@ export class TeamDetailService {
           : Number(f.previousBalance || 0);
       const effectiveMonthlyFee =
         i > 0 && f.feeMode === 'AUTO'
-          ? suggestMonthlyFee(Number(f.courtCost || 0), Number(f.otherCost || 0), effectivePrevBalance, fixedCount)
+          ? suggestMonthlyFeeForMode(fMode, Number(f.courtCost || 0), Number(f.otherCost || 0), effectivePrevBalance, fixedCount)
           : Number(f.monthlyFee || 0);
 
       lastOperatingResult = computeMonthOperatingResult(

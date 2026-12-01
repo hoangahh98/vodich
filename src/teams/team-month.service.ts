@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { TeamDetailService } from './team-detail.service';
-import { suggestMonthlyFee } from './team-month-report';
+import { suggestMonthlyFee, suggestMonthlyFeeForMode } from './team-month-report';
 import { monthDate } from './team-utils';
 
 /**
@@ -113,7 +113,10 @@ export class TeamMonthService {
     let fee = Number(fund.monthlyFee);
     if (fund.feeMode === 'AUTO') {
       const fixedCount = await this.prisma.teamMemberPayment.count({ where: { fundMonth, memberType: 'FIXED', member: { teamId } } });
-      fee = suggestMonthlyFee(Number(fund.courtCost), Number(fund.otherCost), effectivePrevBalance, fixedCount);
+      fee =
+        carryMode === 'PER_MEMBER'
+          ? suggestMonthlyFeeForMode('PER_MEMBER', Number(fund.courtCost), Number(fund.otherCost), effectivePrevBalance, fixedCount)
+          : suggestMonthlyFee(Number(fund.courtCost), Number(fund.otherCost), effectivePrevBalance, fixedCount);
       if (fee !== Number(fund.monthlyFee)) {
         await this.prisma.teamMonthFund.update({ where: { id: fund.id }, data: { monthlyFee: fee } });
       }

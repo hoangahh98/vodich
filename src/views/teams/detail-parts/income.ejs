@@ -12,7 +12,41 @@
 
   <section class="card-lite mb">
     <div class="card-hdr green"><span><%- include('../../partials/icon', { name: 'users' }) %> Cố định</span><span class="badge badge-dark"><%= fixedMembers.length %> người · <%= formatMoney(finance.monthlyFee) %>đ/người<% if (finance.carryAppliedTotal > 0) { %> · Cần đóng <%= formatMoney(finance.totalDue) %>đ<% } %></span></div>
+    <% if (typeof settlement !== 'undefined' && settlement && settlement.hasPreviousMonth && settlement.previousMonthTotalBalance !== 0 && finance.carryMode === 'PER_MEMBER') { %>
+      <div class="team-fee-bar">
+        <% if (settlement.previousMonthTotalBalance > 0) { %>
+          <div class="muted small">
+            Tháng <strong><%= settlement.previousMonthKey %></strong> còn dư <strong><%= formatMoney(settlement.previousMonthTotalBalance) %>đ</strong> → chia đều <strong><%= formatMoney(settlement.surplusPerMember) %>đ/người</strong>
+            <% if (settlement.continuingCarryTotal > 0) { %> · trừ cho người đánh tiếp <strong><%= formatMoney(settlement.continuingCarryTotal) %>đ</strong><% } %>
+            <% if (settlement.refundTotal > 0) { %> · hoàn người nghỉ <strong><%= formatMoney(settlement.refundTotal) %>đ</strong><% } %>
+            <% if (settlement.previousMonthCommonRemainder > 0) { %> · quỹ lẻ giữ đội <strong><%= formatMoney(settlement.previousMonthCommonRemainder) %>đ</strong><% } %>
+          </div>
+        <% } else { %>
+          <div class="muted small">
+            Tháng <strong><%= settlement.previousMonthKey %></strong> bị thiếu <strong><%= formatMoney(Math.abs(settlement.previousMonthTotalBalance)) %>đ</strong> → cộng dồn vào mức phí gợi ý tháng này.
+          </div>
+        <% } %>
+      </div>
+    <% } %>
     <% if (isIncomeAdmin) { %>
+      <form class="team-fee-bar" method="post" action="/teams/<%= team.id %>/fee-setting">
+        <input type="hidden" name="month" value="<%= selectedMonth %>">
+        <div class="team-fee-row">
+          <label for="incomeMonthlyFeeInput">Mức phí chuẩn / người</label>
+          <input id="incomeMonthlyFeeInput" class="money-input" name="monthlyFee" value="<%= formatMoney(finance.monthlyFee) %>" placeholder="<%= formatMoney(finance.suggestedMonthlyFee) %>">
+          <button class="btn btn-sm btn-primary" type="submit" data-loading-text="Đang lưu..."><%- include('../../partials/icon', { name: 'save' }) %> Lưu mức phí</button>
+          <% if (fund?.feeMode === 'MANUAL' || finance.monthlyFee !== finance.suggestedMonthlyFee) { %>
+            <button class="btn btn-sm btn-outline" type="submit" name="action" value="auto" data-loading-text="Đang tính...">Dùng gợi ý (<%= formatMoney(finance.suggestedMonthlyFee) %>đ)</button>
+          <% } %>
+        </div>
+        <div class="muted small">
+          <% if (finance.fixedCount > 0) { %>
+            Gợi ý chia đều: (Tiền sân <%= formatMoney(finance.courtCost) %>đ<% if (finance.otherCost) { %> + Khác <%= formatMoney(finance.otherCost) %>đ<% } %><% if (finance.previousCommonBalance < 0) { %> + Âm tháng trước <%= formatMoney(Math.abs(finance.previousCommonBalance)) %>đ<% } %>) ÷ <%= finance.fixedCount %> người = <strong><%= formatMoney(finance.suggestedMonthlyFee) %>đ/người</strong>. Người mới đóng đủ mức chuẩn; người cũ được tự trừ phần dư tháng trước.
+          <% } else { %>
+            Chưa có thành viên cố định để chia đều mức phí.
+          <% } %>
+        </div>
+      </form>
       <form method="post" action="/teams/<%= team.id %>/payments">
         <input type="hidden" name="month" value="<%= selectedMonth %>">
         <div class="table-wrap member-table"><table class="member-list"><thead><tr><th>Tên</th><th class="text-right">Đã thu / cần đóng</th></tr></thead><tbody>

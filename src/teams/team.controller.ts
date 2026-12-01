@@ -104,10 +104,12 @@ export class TeamController {
   @AdminOnly()
   async updateTeamSettings(@Req() req: Request, @Res() res: Response, @Param('id') id: string, @Body() body: Record<string, string>) {
     if (!(await this.teams.canManage(req.session.user!, BigInt(id)))) return forbidden(res);
+    const month = body.month || currentMonth();
     await this.teams.updateTeam(BigInt(id), body.name, body.description);
-    await this.teams.setFund(BigInt(id), body.month, body);
+    await this.teams.setCosts(BigInt(id), month, body);
     this.matchGateway.emitTeamUpdated(id, 'settings');
-    return res.redirect(`/teams/${id}/settings?month=${body.month || currentMonth()}`);
+    req.session.flash = 'Đã lưu cài đặt đội';
+    return res.redirect(`/teams/${id}/settings?month=${month}`);
   }
 
   @Post('/teams/:id/permissions')

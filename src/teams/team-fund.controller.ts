@@ -32,6 +32,17 @@ export class TeamFundController {
     return res.redirect(`/teams/${id}/income?month=${month}`);
   }
 
+  @Post('/teams/:id/fee-setting')
+  async setTeamMonthlyFee(@Req() req: Request, @Res() res: Response, @Param('id') id: string, @Body() body: Record<string, string>) {
+    const teamId = parseBigId(id);
+    if (!teamId) return notFound(res);
+    if (!(await this.teams.canManage(req.session.user!, teamId))) return forbidden(res);
+    const month = body.month || currentMonth();
+    req.session.flash = await this.teams.setMonthlyFeeSetting(teamId, month, body);
+    this.matchGateway.emitTeamUpdated(id, 'fund');
+    return res.redirect(`/teams/${id}/income?month=${month}`);
+  }
+
   @Post('/teams/:id/surplus-refunds')
   async settleSurplusRefund(@Req() req: Request, @Res() res: Response, @Param('id') id: string, @Body() body: Record<string, string>) {
     const teamId = parseBigId(id);

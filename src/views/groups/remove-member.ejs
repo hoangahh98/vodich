@@ -14,7 +14,7 @@
       <div class="team-hero-tools">
         <form method="get" action="/groups/<%= preview.group.id %>/members/<%= preview.player.id %>/remove" class="month-filter">
           <label for="removeMonthSelect">Rời từ tháng</label>
-          <input type="month" id="removeMonthSelect" name="month" value="<%= preview.month %>" min="<%= typeof minMonth !== 'undefined' ? minMonth : preview.month %>" data-autosubmit>
+          <input type="month" id="removeMonthSelect" name="month" value="<%= preview.month %>" data-autosubmit>
         </form>
       </div>
     </div>

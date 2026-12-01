@@ -65,6 +65,84 @@ export class TeamFundService {
   }
 
   /**
+   * Lưu Tiền sân, Khoản khác và Ghi chú từ tab Cài đặt — giữ nguyên cách chia / mức phí đã
+   * thiết lập ở tab Khoản thu nếu tháng đã chốt.
+   */
+  async setCosts(teamId: bigint, month: string, input: TeamFundForm) {
+    const fundMonth = monthDate(month);
+    const existing = await this.prisma.teamMonthFund.findUnique({ where: { teamId_fundMonth: { teamId, fundMonth } } });
+    const courtCost = parseMoney(input.courtCost);
+    const otherCost = parseMoney(input.otherCost);
+    const notes = cleanText(input.notes);
+    if (existing) {
+      await this.prisma.teamMonthFund.update({
+        where: { id: existing.id },
+        data: { courtCost, otherCost, notes },
+      });
+    } else {
+      const carryMode: CarryMode = 'PER_MEMBER';
+      const resolvedPreviousBalance =
+        typeof (this.detail as { resolveCarryPlanForMonth?: unknown }).resolveCarryPlanForMonth === 'function'
+          ? (await this.detail.resolveCarryPlanForMonth(teamId, fundMonth, carryMode)).nextPreviousCommonBalance
+          : await this.detail.previousMonthBalance(teamId, fundMonth);
+      await this.prisma.teamMonthFund.create({
+        data: {
+          teamId,
+          fundMonth,
+          feeMode: 'AUTO',
+          carryMode,
+          monthlyFee: 0,
+          courtCost,
+          otherCost,
+          previousBalance: resolvedPreviousBalance,
+          notes,
+        },
+      });
+    }
+    await this.months.ensureMonth(teamId, month);
+    return this.prisma.teamMonthFund.findUnique({ where: { teamId_fundMonth: { teamId, fundMonth } } });
+  }
+
+  /**
+   * Cập nhật Mức phí chuẩn / người từ tab Khoản thu (nhập tay -> MANUAL, bấm dùng gợi ý -> AUTO).
+   * Không đụng vào tiền sân / khoản khác / ghi chú ở Cài đặt.
+   */
+  async setMonthlyFeeSetting(teamId: bigint, month: string, body: Record<string, string | undefined>): Promise<string> {
+    const fundMonth = monthDate(month);
+    const useAuto = body.action === 'auto' || !hasMoneyValue(body.monthlyFee);
+    const feeMode = useAuto ? 'AUTO' : 'MANUAL';
+    const monthlyFee = useAuto ? 0 : parseMoney(body.monthlyFee);
+    const existing = await this.prisma.teamMonthFund.findUnique({ where: { teamId_fundMonth: { teamId, fundMonth } } });
+
+    if (existing) {
+      await this.prisma.teamMonthFund.update({
+        where: { id: existing.id },
+        data: { feeMode, carryMode: 'PER_MEMBER', monthlyFee },
+      });
+    } else {
+      const carry = await this.prisma.teamMonthFund.findFirst({ where: { teamId, fundMonth: { lt: fundMonth } }, orderBy: { fundMonth: 'desc' } });
+      const resolvedPreviousBalance =
+        typeof (this.detail as { resolveCarryPlanForMonth?: unknown }).resolveCarryPlanForMonth === 'function'
+          ? (await this.detail.resolveCarryPlanForMonth(teamId, fundMonth, 'PER_MEMBER')).nextPreviousCommonBalance
+          : await this.detail.previousMonthBalance(teamId, fundMonth);
+      await this.prisma.teamMonthFund.create({
+        data: {
+          teamId,
+          fundMonth,
+          feeMode,
+          carryMode: 'PER_MEMBER',
+          monthlyFee,
+          courtCost: carry ? Number(carry.courtCost) : 0,
+          otherCost: 0,
+          previousBalance: resolvedPreviousBalance,
+        },
+      });
+    }
+    await this.months.ensureMonth(teamId, month);
+    return useAuto ? 'Đã áp dụng mức phí gợi ý chia đều theo người' : 'Đã lưu mức phí tháng mới';
+  }
+
+  /**
    * Lưu số ĐÃ THU của từng thành viên cố định trong tháng. Không có ô tích: trạng thái ghi xuống DB
    * (để báo cáo/khách xem) suy từ đã thu ≥ mức cần đóng thêm (đã trừ tiền thừa tháng trước nếu có).
    */

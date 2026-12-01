@@ -208,7 +208,7 @@ export class TeamMonthReportBuilder {
     return {
       carryMode,
       monthlyFee,
-      suggestedMonthlyFee: suggestMonthlyFee(courtCost, otherCost, previousCommonBalance, fixedCount),
+      suggestedMonthlyFee: suggestMonthlyFeeForMode(carryMode, courtCost, otherCost, previousCommonBalance, fixedCount),
       courtCost,
       guestPaid,
       otherCost,
@@ -260,6 +260,22 @@ export function requiredCollection(courtCost: number, otherCost: number, previou
 export function suggestMonthlyFee(courtCost: number, otherCost: number, previousBalance: number, fixedCount: number) {
   if (fixedCount <= 0) return 0;
   return roundUpToStep(requiredCollection(courtCost, otherCost, previousBalance) / fixedCount, 1000);
+}
+
+/**
+ * Ở chế độ chia theo người (`PER_MEMBER`), phần tiền thừa dương/lẻ vài nghìn giữ nguyên ở quỹ
+ * chung đội (không trừ lắt nhắt vào phép chia mức phí tháng sau); chỉ cộng thêm vào mức phí khi
+ * tháng trước bị ÂM quỹ (`previousCommonBalance < 0`).
+ */
+export function suggestMonthlyFeeForMode(
+  carryMode: CarryMode,
+  courtCost: number,
+  otherCost: number,
+  previousCommonBalance: number,
+  fixedCount: number,
+) {
+  const effectiveCommon = carryMode === 'PER_MEMBER' ? Math.min(0, previousCommonBalance) : previousCommonBalance;
+  return suggestMonthlyFee(courtCost, otherCost, effectiveCommon, fixedCount);
 }
 
 function memberTypeOrder(value?: string) {

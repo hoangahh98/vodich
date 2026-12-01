@@ -91,6 +91,14 @@ export class TeamService {
     return this.fund.setFund(teamId, month, input);
   }
 
+  setCosts(teamId: bigint, month: string, input: TeamFundForm) {
+    return this.fund.setCosts(teamId, month, input);
+  }
+
+  setMonthlyFeeSetting(teamId: bigint, month: string, body: Record<string, string | undefined>) {
+    return this.fund.setMonthlyFeeSetting(teamId, month, body);
+  }
+
   updatePayments(teamId: bigint, month: string, body: Record<string, string>) {
     return this.fund.updatePayments(teamId, month, body);
   }

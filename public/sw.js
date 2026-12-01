@@ -17,7 +17,8 @@
 // (data-spin-wheel) thì bản spin-draw.js cũ không hiểu. Đổi tên cache là `activate` quét sạch.
 // v8 (11/2026): hỗ trợ chọn bốc thăm Tứ kết/Bán kết linh hoạt, cải tiến click card knockout.
 // v9 (12/2026): form-controls + app.css hỗ trợ chia tiền thừa tháng trước theo từng người.
-const CACHE = 'vodich-static-v9';
+// v10 (12/2026): tối giản Cài đặt, chuyển chỉnh mức phí sang Khoản thu.
+const CACHE = 'vodich-static-v10';
 
 // Nạp sẵn ngay khi cài để lần mở đầu tiên từ màn hình chính đã có giao diện.
 const PRECACHE = [

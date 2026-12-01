@@ -39,7 +39,7 @@ Mọi cập nhật mọi người có thể theo dõi tại đây nhé.</textare
         <textarea id="teamFundReportText" rows="18" readonly>Cập nhật quỹ nước - "<%= team.name %>"
 Tháng: <%= selectedMonth %>
 
-Tổng quỹ: <%= formatMoney(finance.totalFund) %>đ (cả đội phải đóng <%= formatMoney(finance.totalDue) %>đ + còn lại tháng trước mang sang <%= formatMoney(finance.previousBalance) %>đ<% if (finance.guestPaid) { %> + người chơi vãng lai đóng <%= formatMoney(finance.guestPaid) %>đ<% } %>)
+Tổng quỹ: <%= formatMoney(finance.totalFund) %>đ (<% if (finance.carryMode === 'PER_MEMBER') { %>tổng phí <%= finance.fixedCount %> suất <%= formatMoney(finance.baseTotalDue) %>đ: trừ dư cũ <%= formatMoney(finance.carryAppliedTotal) %>đ + thu thêm <%= formatMoney(finance.totalDue) %>đ<% if (finance.previousCommonBalance) { %> + quỹ giữ đội <%= formatMoney(finance.previousCommonBalance) %>đ<% } %><% } else { %>cả đội phải đóng <%= formatMoney(finance.totalDue) %>đ + còn lại tháng trước <%= formatMoney(finance.previousBalance) %>đ<% } %><% if (finance.guestPaid) { %> + người chơi vãng lai đóng <%= formatMoney(finance.guestPaid) %>đ<% } %>)
 Còn lại: <%= formatMoney(finance.balance) %>đ<% if (finance.carryMode === 'PER_MEMBER' && (finance.carryAppliedTotal > 0 || (typeof refunds !== 'undefined' && refunds.length))) { %>
 Mức phí chuẩn tháng: <%= formatMoney(finance.monthlyFee) %>đ/người (người đánh tiếp tự trừ tiền thừa tháng trước)<% } %>
 

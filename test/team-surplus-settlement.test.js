@@ -4,10 +4,11 @@ const test = require('node:test');
 const ejs = require('ejs');
 
 const { computeMonthOperatingResult, computeNextMonthCarryPlan } = require('../dist/teams/team-month-settlement');
-const { TeamMonthReportBuilder, suggestMonthlyFee } = require('../dist/teams/team-month-report');
+const { TeamMonthReportBuilder, suggestMonthlyFee, suggestMonthlyFeeForMode } = require('../dist/teams/team-month-report');
 const { TeamDetailService } = require('../dist/teams/team-detail.service');
 const { TeamFundService } = require('../dist/teams/team-fund.service');
 const { GroupService } = require('../dist/groups/group.service');
+const { removalMonth } = require('../dist/groups/group.controller');
 
 const root = path.join(__dirname, '..');
 const renderView = (view, locals) => ejs.renderFile(path.join(root, 'src/views', view), locals);
@@ -54,9 +55,13 @@ test('chia thừa theo người (PER_MEMBER): đánh tiếp trừ vào phí, ng�
     ],
   );
 
-  // Tháng 12 tiền sân 5.000.000đ: phí chuẩn = (5.000.000 - 8.000) / 10 làm tròn lên nghìn = 500k.
-  const decBaseFee = suggestMonthlyFee(5000000, 0, plan.nextPreviousCommonBalance, 10);
+  // Tháng 12 tiền sân 5.000.000đ: ở PER_MEMBER không trừ quỹ lẻ dương vào tiền sân -> phí chuẩn = 5.000.000 / 10 = 500k.
+  const decBaseFee = suggestMonthlyFeeForMode('PER_MEMBER', 5000000, 0, plan.nextPreviousCommonBalance, 10);
   assert.equal(decBaseFee, 500000);
+  // Kiểm tra trường hợp sân 1.000.000đ / 6 người, quỹ lẻ 2.000đ -> vẫn chia thẳng 1.000.000 / 6 = 167k;
+  // chỉ cộng thêm khi quỹ trước BỊ ÂM (-200k).
+  assert.equal(suggestMonthlyFeeForMode('PER_MEMBER', 1000000, 0, 2000, 6), 167000);
+  assert.equal(suggestMonthlyFeeForMode('PER_MEMBER', 1000000, 0, -200000, 6), 200000);
 
   const decMembers = [...decFixedIds].map((id) => ({
     id: BigInt(id),
@@ -392,6 +397,9 @@ test('render các tab Đội bóng (overview, income, settings, members, email-m
   };
 
   const incomeHtml = await renderView('teams/detail.ejs', { ...detailLocals, section: 'income' });
+  assert.match(incomeHtml, /action="\/teams\/1\/fee-setting"/, 'chỉnh mức phí nằm ngay tab Khoản thu');
+  assert.match(incomeHtml, /Mức phí chuẩn \/ người/);
+  assert.match(incomeHtml, /Gợi ý chia đều: \(Tiền sân 5,000,000đ\)/);
   assert.match(incomeHtml, /Dư 2026-11: -100,000đ/);
   assert.match(incomeHtml, /\/ 400,000đ/, 'ô nhập hiển thị cần đóng thêm 400k');
   assert.match(incomeHtml, /id="surplus-refunds"/);
@@ -400,17 +408,72 @@ test('render các tab Đội bóng (overview, income, settings, members, email-m
   assert.match(incomeHtml, /action="\/teams\/1\/surplus-refunds"/);
 
   const overviewHtml = await renderView('teams/detail.ejs', { ...detailLocals, section: 'overview' });
-  assert.match(overviewHtml, /Đánh tiếp mang 100,000đ \(1 người\)/);
-  assert.match(overviewHtml, /Tách 100,000đ hoàn người nghỉ/);
+  assert.match(overviewHtml, /Trừ 1 người đánh tiếp: 100,000đ/);
+  assert.match(overviewHtml, /Quỹ lẻ\/âm giữ đội: 8,000đ/);
+  assert.match(overviewHtml, /Tách hoàn người nghỉ: 100,000đ/);
+  assert.match(overviewHtml, /Tổng phí 1 suất 500,000đ \(100,000đ trừ dư \+ 400,000đ thu thêm\)/);
 
   const settingsHtml = await renderView('teams/detail.ejs', { ...detailLocals, section: 'settings' });
-  assert.match(settingsHtml, /name="carryMode" value="PER_MEMBER" checked/);
-  assert.match(settingsHtml, /data-prev-per-member="8000"/);
-  assert.match(settingsHtml, /data-prev-shared="1008000"/);
+  assert.match(settingsHtml, /name="courtCost"/);
+  assert.match(settingsHtml, /name="otherCost"/);
+  assert.match(settingsHtml, /name="notes"/);
+  assert.doesNotMatch(settingsHtml, /name="carryMode"/, 'Cài đặt không còn ô chọn chế độ tiền thừa');
+  assert.doesNotMatch(settingsHtml, /name="feeMode"/, 'Cài đặt không còn ô chọn cách tính mức phí');
+  assert.doesNotMatch(settingsHtml, /name="previousBalance"/, 'Cài đặt không còn ô quỹ tháng trước mang sang');
 
   const membersHtml = await renderView('teams/detail.ejs', { ...detailLocals, section: 'members' });
   assert.match(membersHtml, /Dư 2026-11: -100,000đ/);
   assert.match(membersHtml, /Hoàn tiền thừa tháng trước \(Nghỉ từ 2026-12\)/);
+});
+
+test('removalMonth cho phép chọn bất kỳ tháng hợp lệ nào (kể cả tháng trước), TeamFundService tách chi phí và mức phí', async () => {
+  const now = new Date().toISOString().slice(0, 7);
+  assert.equal(removalMonth(undefined), now);
+  assert.equal(removalMonth('2025-10'), '2025-10', 'không bị khóa tháng cũ');
+  assert.equal(removalMonth('2026-11'), '2026-11');
+  assert.equal(removalMonth('2099-01'), '2099-01');
+  assert.equal(removalMonth('invalid'), now);
+
+  const removeHtml = await renderView('groups/remove-member.ejs', {
+    ...{
+      currentUser: { id: '1', role: 'ADMIN', displayName: 'Admin', email: 'admin@test' },
+      featureSet: new Set(['TOURNAMENTS', 'TEAMS']),
+      isRoot: true,
+      path: '/groups/1/members/2/remove',
+      formatMoney: (value) => Math.round(Number(value) || 0).toLocaleString('en-US'),
+    },
+    preview: {
+      group: { id: 1n, name: 'Hội tối T3' },
+      player: { id: 2n, displayName: 'An', email: 'an@test' },
+      month: '2026-11',
+      teams: [],
+      unpaidTournaments: [],
+      hasWarnings: false,
+    },
+  });
+  assert.match(removeHtml, /name="month" value="2026-11"/);
+  assert.doesNotMatch(removeHtml, /id="removeMonthSelect"[^>]*min=/, 'ô chọn tháng rời đội không bị giới hạn min');
+
+  const updated = [];
+  const fundRow = { id: 5n, feeMode: 'AUTO', carryMode: 'PER_MEMBER', monthlyFee: 167000, courtCost: 1000000, otherCost: 0, previousBalance: 2000 };
+  const prisma = {
+    teamMonthFund: {
+      findUnique: async () => fundRow,
+      update: async ({ data }) => {
+        updated.push(data);
+        Object.assign(fundRow, data);
+      },
+    },
+  };
+  const service = new TeamFundService({}, prisma, { ensureMonth: async () => undefined });
+  await service.setCosts(1n, '2026-11', { courtCost: '1,200,000', otherCost: '50,000', notes: 'sân mới' });
+  assert.deepEqual(updated[0], { courtCost: 1200000, otherCost: 50000, notes: 'sân mới' }, 'setCosts chỉ sửa chi phí, giữ nguyên mức phí');
+
+  await service.setMonthlyFeeSetting(1n, '2026-11', { monthlyFee: '200,000' });
+  assert.deepEqual(updated[1], { feeMode: 'MANUAL', carryMode: 'PER_MEMBER', monthlyFee: 200000 }, 'setMonthlyFeeSetting chỉ sửa mức phí, giữ nguyên tiền sân');
+
+  await service.setMonthlyFeeSetting(1n, '2026-11', { action: 'auto' });
+  assert.deepEqual(updated[2], { feeMode: 'AUTO', carryMode: 'PER_MEMBER', monthlyFee: 0 }, 'dùng gợi ý chuyển về AUTO');
 });
 
 test('TeamDetailService.resolveCarryPlanForMonth tự tính xuyên chuỗi 3 tháng liên tiếp (T10 -> T11 -> T12)', async () => {

@@ -62,10 +62,10 @@ export class GroupController {
     const gid = parseBigId(groupId);
     const pid = parseBigId(playerId);
     if (!gid || !pid) return notFound(res);
-    const month = startMonth(req.query.month);
+    const month = removalMonth(req.query.month);
     const preview = await this.groups.removalPreview(user, gid, pid, month);
     if (!preview) return notFound(res, 'Không tìm thấy nhóm hoặc thành viên');
-    return render(res, 'groups/remove-member', { preview, minMonth: currentMonth() });
+    return render(res, 'groups/remove-member', { preview });
   }
 
   @Post('/groups/:groupId/members/:playerId/delete')
@@ -75,7 +75,7 @@ export class GroupController {
     const gid = parseBigId(groupId);
     const pid = parseBigId(playerId);
     if (!gid || !pid) return notFound(res);
-    await this.groups.removeMember(user, gid, pid, startMonth(bodyMonth));
+    await this.groups.removeMember(user, gid, pid, removalMonth(bodyMonth));
     return res.redirect(`/groups/${groupId}`);
   }
 
@@ -99,4 +99,13 @@ export function startMonth(value: unknown): string {
   const now = currentMonth();
   const month = typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : now;
   return month < now ? now : month;
+}
+
+/**
+ * Tháng rời khỏi đội khi đưa thành viên ra khỏi nhóm: cho phép chọn bất kỳ tháng hợp lệ nào
+ * (`YYYY-MM`, kể cả tháng trước hoặc tháng sau), mặc định là tháng hiện tại.
+ */
+export function removalMonth(value: unknown): string {
+  const now = currentMonth();
+  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : now;
 }
